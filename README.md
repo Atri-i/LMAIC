@@ -10,6 +10,12 @@ LMAIC is a light C++20 framework for Linux and Windows. It is one static library
 (logs, files, HTTP, images, strings, exceptions) and optional modules that you switch on by name
 (JSON, async, processes, audio, hotkeys, speech, desktop control). The public headers are the same on both systems.
 
+> **Early version (0.2.0).** The API may still change.
+>
+> Known problems, to be fixed in the next updates:
+> - `LMImage` can crash on damaged or 16-bit pictures. Do not open pictures from strangers with it yet.
+> - `json = json["result"]` can crash. Copy first: `LMJson part = json["result"]; json = part;`
+
 ## First program
 
 It loads settings from a JSON file, changes them, saves them and writes a log line.
