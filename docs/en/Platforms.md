@@ -76,17 +76,18 @@ Details are on the pages [LMAsync](LMAsync.md), [LMProcess](LMProcess.md), [LMAu
 | Linux, GCC 14 | Yes | Passed |
 | Linux, Clang 22 | Yes | Passed |
 | Windows, MinGW-w64 with posix threads, built on Linux | Yes | Run in Wine, not on Windows |
-| Windows, MSYS2 UCRT64 | Not yet, only planned in CI | Not yet, only planned in CI |
+| Windows, MSYS2 UCRT64 | Yes | Passed on Windows Server (GitHub) |
 | Windows, Visual Studio | Not tried | Not tried |
 
-**At the time of writing LMAIC has not been checked on real Windows.** Wine behaves like Windows in many ways, but not in all.
+On real Windows the tests run only on a GitHub server. An ordinary Windows 10 or 11 desktop has not been tried yet.
 
 Also not covered by the tests:
 
 - speech recognition with a real model, unless you provide Vosk and a model yourself;
 - `LMDesktop` with real windows and browsers: on Linux the test uses stand-ins for the external programs, on Windows it checks mostly wrong arguments;
-- hotkeys in a Wayland session.
+- hotkeys in a Wayland session;
+- playing and recording sound on real Windows: the GitHub server most likely has no sound card.
 
-A CI workflow, `.github/workflows/ci.yml`, builds and tests LMAIC on Ubuntu with GCC and Clang and on Windows with MSYS2 UCRT64. At the time of writing it has not run yet; the badge on the [main page](../../README.md) shows the current state.
+A CI workflow, `.github/workflows/ci.yml`, builds and tests LMAIC on Ubuntu with GCC and Clang and on Windows with MSYS2 UCRT64. It runs after every change; the badge on the [main page](../../README.md) shows the current state.
 
-If you try LMAIC on a system from the "not yet" or "not tried" rows, a report is welcome, also when everything works.
+If you try LMAIC on a system from a "not tried" row, or on an ordinary Windows desktop, a report is welcome, also when everything works.

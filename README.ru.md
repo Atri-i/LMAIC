@@ -135,10 +135,10 @@ ctest --test-dir build --output-on-failure
 ## Платформы
 
 - **Linux:** собирается и проходит тесты с GCC 14 и Clang 22.
-- **Windows:** собирается с MinGW-w64 (потоки posix). Тесты запускались в Wine, а не на настоящей Windows.
+- **Windows:** собирается и проходит тесты на Windows Server в GitHub, компилятор GCC из MSYS2. Собрать с Linux через MinGW-w64 тоже можно.
 - **Visual Studio:** ещё не пробовали.
-- **CI:** [автопроверка](.github/workflows/ci.yml) собирает проект и запускает тесты на Ubuntu и на Windows (MSYS2 UCRT64).
-  Она новая; её настоящее состояние показывает значок вверху страницы.
+- **CI:** [автопроверка](.github/workflows/ci.yml) собирает проект и запускает тесты на Ubuntu и на Windows (MSYS2 UCRT64)
+  после каждого изменения; текущее состояние показывает значок вверху страницы.
 
 Чем отличаются системы: [Платформы](docs/ru/Platforms.md).
 

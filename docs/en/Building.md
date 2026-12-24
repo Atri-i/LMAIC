@@ -119,7 +119,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-This is what the CI workflow in `.github/workflows/ci.yml` does. At the time of writing it has not run yet, so treat this way as untested; the badge on the [main page](../../README.md) shows the current state. Programs built like this need the MinGW runtime DLLs next to them, or link with `-DCMAKE_EXE_LINKER_FLAGS=-static`.
+This is what the CI workflow in `.github/workflows/ci.yml` does. The badge on the [main page](../../README.md) shows the current state. Programs built like this need the MinGW runtime DLLs next to them, or link with `-DCMAKE_EXE_LINKER_FLAGS=-static`.
 
 Visual Studio has not been tried. The CMake file sets `/utf-8` for it, but nobody has built LMAIC with it.
 
