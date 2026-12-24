@@ -1,0 +1,247 @@
+// LMAIC framework
+#include <LMAIC/LMJson.h>
+
+#include "LMTestPlatform.h"
+
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace {
+
+int gFailures = 0;
+
+void expect(bool condition, std::string_view what) {
+    if (!condition) {
+        std::cerr << "FAIL: " << what << '\n';
+        ++gFailures;
+    }
+}
+
+std::string parseError(std::string_view text) {
+    try {
+        (void)LMJson::parse(text);
+    } catch (const LMJsonError& e) {
+        return e.what();
+    }
+    return {};
+}
+
+void scalarsAndTypes() {
+    expect(LMJson().isNull(), "default is null");
+    expect(LMJson(nullptr).isNull(), "nullptr is null");
+    expect(LMJson(true).asBool(), "bool");
+    LMJson five = 5;
+    expect(five.isInteger() && five.asInt() == 5, "int literal");
+    LMJson half = 0.5;
+    expect(half.isNumber() && !half.isInteger() && half.asNumber() == 0.5, "double literal");
+    LMJson text = "text";
+    expect(text.isString() && text.asString() == "text", "const char* literal");
+    expect(LMJson(std::string("s")).asString() == "s", "std::string");
+    expect(LMJson(std::string_view("v")).asString() == "v", "std::string_view");
+    expect(LMJson(size_t{7}).asInt() == 7, "size_t");
+    expect(LMJson(18446744073709551615ULL).isNumber(), "huge unsigned becomes double");
+    expect(LMJson(int64_t{-3}).asInt() == -3, "int64_t");
+    expect(LMJson("x").asNumber(42) == 42, "number fallback on string");
+    expect(LMJson(1).asString("none") == "none", "string fallback on number");
+    expect(LMJson(2.9).asInt() == 2, "asInt truncates double");
+    expect(LMJson(1).asBool(true), "asBool fallback on number");
+}
+
+void roundTrip() {
+    const std::string text =
+        R"({"name":"Луна","age":19,"pi":3.14159,"tags":["a","b"],"nested":{"ok":true,"none":null},"empty":[],"obj":{}})";
+    const LMJson json = LMJson::parse(text);
+    expect(json.dump() == text, "compact dump equals input");
+    expect(LMJson::parse(json.dump(2)) == json, "pretty dump parses back");
+    expect(LMJson::parse(json.dump(0)) == json, "indent 0 parses back");
+    expect(json.object()[0].first == "name" && json.object()[6].first == "obj", "insertion order kept");
+    expect(LMJson::parse(R"({"a":[1,{"b":2}]})").dump(2) == "{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ]\n}",
+           "pretty format");
+}
+
+void numbers() {
+    expect(LMJson::parse("10").dump() == "10", "integer dump");
+    expect(LMJson::parse("-0").asInt() == 0, "negative zero integer");
+    expect(LMJson::parse("1.0").dump() == "1", "integral double without .0");
+    expect(LMJson::parse("0.1").dump() == "0.1", "shortest double");
+    expect(LMJson::parse("1e3").asInt() == 1000, "exponent");
+    expect(LMJson::parse("9223372036854775807").asInt() == 9223372036854775807LL, "int64 max");
+    expect(!LMJson::parse("92233720368547758070").isInteger(), "overflow becomes double");
+    const double third = 1.0 / 3.0;
+    expect(LMJson::parse(LMJson(third).dump()).asNumber() == third, "double round trip");
+    expect(LMJson(std::nan("")).dump() == "null", "nan dumps as null");
+    expect(!parseError("1e400").empty(), "out of range rejected");
+    expect(!parseError("01").empty(), "leading zero rejected");
+    expect(!parseError("1.").empty(), "missing fraction rejected");
+    expect(!parseError("+1").empty(), "plus rejected");
+    expect(!parseError(".5").empty(), "leading dot rejected");
+}
+
+void escapes() {
+    const LMJson json = LMJson::parse(R"("a\"b\\c\/d\b\f\n\r\t\u0001")");
+    expect(json.asString() == "a\"b\\c/d\b\f\n\r\t\x01", "escapes decoded");
+    expect(json.dump() == R"("a\"b\\c/d\b\f\n\r\t\u0001")", "escapes encoded");
+    expect(LMJson(std::string("x\0y", 3)).dump() == R"("x\u0000y")", "nul escaped");
+}
+
+void unicode() {
+    expect(LMJson::parse(R"("громче")").asString() == "громче", "cyrillic \\u");
+    expect(LMJson::parse(R"("😀")").asString() == "\xF0\x9F\x98\x80", "surrogate pair");
+    expect(LMJson("громче").dump() == "\"громче\"", "utf-8 kept as is in dump");
+    expect(LMJson::parse("\"громче 😀\"").asString() == "громче 😀", "raw utf-8 parsed");
+    expect(!parseError(R"("\uD83D")").empty(), "lone high surrogate");
+    expect(!parseError(R"("\uDE00")").empty(), "lone low surrogate");
+    expect(!parseError("\"\xC3\"").empty(), "truncated utf-8");
+    expect(!parseError("\"\xC0\xAF\"").empty(), "overlong utf-8");
+    expect(!parseError("\"\xED\xA0\x80\"").empty(), "encoded surrogate");
+    expect(LMJson::parse("\xEF\xBB\xBF{}").isObject(), "bom skipped");
+}
+
+void errors() {
+    const std::string message = parseError("{\n  \"a\": tru\n}");
+    expect(message.find("line 2") != std::string::npos && message.find("column 8") != std::string::npos,
+           "error has line and column: " + message);
+    expect(!parseError("").empty(), "empty input");
+    expect(!parseError("{} x").empty(), "trailing garbage");
+    expect(!parseError("[1,]").empty(), "trailing comma");
+    expect(!parseError("{\"a\" 1}").empty(), "missing colon");
+    expect(!parseError("{a:1}").empty(), "unquoted key");
+    expect(!parseError("\"a\nb\"").empty(), "raw newline in string");
+    expect(!parseError("\"abc").empty(), "unterminated string");
+    expect(!parseError(R"("\x")").empty(), "bad escape");
+    expect(!parseError("'a'").empty(), "single quotes");
+    expect(!parseError(std::string(600, '[') + std::string(600, ']')).empty(), "depth limit");
+    expect(parseError(std::string(500, '[') + std::string(500, ']')).empty(), "depth 500 ok");
+    expect(!LMJson::tryParse("{").has_value(), "tryParse nullopt");
+    expect(LMJson::tryParse(" [1] ").has_value(), "tryParse value");
+    expect(LMJson::parse(R"({"a":1,"a":2})")["a"].asInt() == 2, "duplicate key last wins");
+}
+
+void mutation() {
+    LMJson json;
+    json["k"] = "text";
+    json["n"] = 0.5;
+    json["i"] = 5;
+    json["nested"]["deep"] = true;
+    json["k"] = "replaced";
+    json["list"].push(1);
+    json["list"].push("two");
+    expect(json.isObject() && json.size() == 5, "object built by operator[]");
+    expect(json.dump() == R"({"k":"replaced","n":0.5,"i":5,"nested":{"deep":true},"list":[1,"two"]})",
+           "mutation dump");
+    expect(json.erase("n") && !json.contains("n") && !json.erase("n"), "erase");
+    LMJson list;
+    list[2] = "c";
+    list[0] = "a";
+    expect(list.size() == 3 && list[1].isNull() && list[size_t{0}].asString() == "a", "array grows");
+    bool threw = false;
+    try {
+        LMJson number = 1;
+        number["x"] = 1;
+    } catch (const LMJsonError&) {
+        threw = true;
+    }
+    expect(threw, "operator[] on number throws");
+}
+
+void missingAccess() {
+    const LMJson json = LMJson::parse(R"({"a":{"b":[10,20]}})");
+    expect(json["a"]["b"][1].asInt() == 20, "nested access");
+    expect(json["a"]["b"][size_t{0}].asInt() == 10, "size_t index");
+    expect(json["a"]["b"][0].asInt() == 10, "literal 0 index");
+    expect(json["missing"]["deeper"][3].isNull(), "missing chain is null");
+    expect(json["a"]["b"][5].asInt(-1) == -1, "out of range index fallback");
+    expect(json[0].isNull(), "index on object is null");
+    expect(LMJson(5)["x"].isNull(), "key on number is null");
+    expect(json["missing"].asString("default") == "default", "missing string fallback");
+    expect(!json.contains("missing") && json.contains("a"), "contains");
+    expect(json["missing"].array().empty() && json["missing"].object().empty(), "empty array/object views");
+    expect(json.size() == 1 && LMJson(3).size() == 0, "size");
+}
+
+void voskResult() {
+    const LMJson partial = LMJson::parse("{\n  \"partial\" : \"сделай громче\"\n}");
+    expect(partial["partial"].asString() == "сделай громче", "vosk partial");
+    expect(partial["text"].asString().empty(), "vosk missing text");
+    const LMJson final = LMJson::parse(R"({"result":[{"conf":1.0,"word":"сделай"},{"conf":0.98,"word":"громче"}],"text":"сделай громче"})");
+    expect(final["text"].asString() == "сделай громче", "vosk text");
+    expect(final["result"].size() == 2 && final["result"][1]["word"].asString() == "громче", "vosk words");
+    expect(final["result"][1]["conf"].asNumber() == 0.98, "vosk conf");
+}
+
+void files() {
+    const auto dir = std::filesystem::temp_directory_path() / ("lmaic-json-" + std::to_string(lmtest::processId()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir / "test.json";
+    LMJson json;
+    json["voice"] = "громче";
+    json["volume"] = 70;
+    expect(json.save(path), "save");
+    expect(!std::filesystem::exists(dir / "test.json.tmp"), "no temp file left");
+    expect(LMJson::load(path) == json, "load equals saved");
+    bool threw = false;
+    try {
+        (void)LMJson::load(dir / "nope.json");
+    } catch (const LMJsonError&) {
+        threw = true;
+    }
+    expect(threw, "missing file throws");
+    std::ofstream(dir / "bad.json") << "{oops}";
+    std::string message;
+    try {
+        (void)LMJson::load(dir / "bad.json");
+    } catch (const LMJsonError& e) {
+        message = e.what();
+    }
+    expect(message.find("bad.json") != std::string::npos && message.find("line 1") != std::string::npos,
+           "load error names file and position");
+    expect(!json.save(dir / "no-such-dir" / "x.json"), "save to missing dir fails");
+    std::atomic<int> failures{0};
+    std::vector<std::thread> writers;
+    for (int index = 0; index < 8; ++index) {
+        writers.emplace_back([&, index] {
+            const LMJson value(std::string(8192, static_cast<char>('a' + index)));
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                if (!value.save(dir / "shared.json")) ++failures;
+                try {
+                    const auto loaded = LMJson::load(dir / "shared.json").asString();
+                    if (loaded.size() != 8192 || loaded != std::string(8192, loaded.front())) ++failures;
+                } catch (...) {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    expect(failures == 0, "concurrent saves produce complete documents");
+    std::filesystem::remove_all(dir);
+}
+
+}
+
+int main() {
+    scalarsAndTypes();
+    roundTrip();
+    numbers();
+    escapes();
+    unicode();
+    errors();
+    mutation();
+    missingAccess();
+    voskResult();
+    files();
+
+    if (gFailures == 0) {
+        std::cout << "LMJson tests passed\n";
+        return 0;
+    }
+    std::cerr << gFailures << " LMJson test(s) failed\n";
+    return 1;
+}
+// LMAIC framework
