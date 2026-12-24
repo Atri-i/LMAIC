@@ -119,7 +119,7 @@ void streams() {
 void environmentAndWorkdir(const fs::path& directory) {
     expect(LMProcess::run(self({"env", "LMAIC_A"}), {.env = {"LMAIC_A=кот"}}).out == "кот", "extra variable");
     expect(!LMProcess::run(self({"env", "PATH"}), {.env = {"LMAIC_A=1"}}).out.empty(), "current environment kept");
-    expect(LMProcess::run(self({"env", "PATH"}), {.env = {"path=X"}}).out == "X", "names ignore case");
+    expect(LMProcess::run(self({"env", "OS"}), {.env = {"os=X"}}).out == "X", "names ignore case");
     expect(fs::equivalent(LMFile::fromUtf8(LMProcess::run(self({"cwd"}), {.workdir = directory}).out), directory), "workdir applied");
     expect(errorOf([&] { static_cast<void>(LMProcess::run(self({"cwd"}), {.workdir = directory / "missing"})); }).starts_with("workdir not found"), "missing workdir");
 }
