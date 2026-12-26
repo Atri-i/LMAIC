@@ -1,9 +1,12 @@
 // LMAIC framework
 #include <LMAIC/LMSignal.h>
 
+#include <atomic>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -109,6 +112,43 @@ void queuedDisconnectedBeforeDelivery() {
     expect(got == 0, "disconnect cancels pending queued delivery");
 }
 
+struct Reentrant {
+    explicit Reentrant(LMSignal<>& target, int& counter) : signal(&target), freed(&counter) {}
+    Reentrant(Reentrant&& other) noexcept : signal(std::exchange(other.signal, nullptr)), freed(other.freed) {}
+    Reentrant(const Reentrant& other) : signal(nullptr), freed(other.freed) {}
+    ~Reentrant() {
+        if (!signal) return;
+        ++*freed;
+        static_cast<void>(signal->connectionCount());
+        signal->emit();
+        auto extra = signal->connect([] {});
+    }
+    void operator()() const {}
+    LMSignal<>* signal;
+    int* freed;
+};
+
+void slotUsesSignalWhenFreed() {
+    LMSignal<> signal;
+    int freed = 0;
+    int calls = 0;
+    auto counted = signal.connect([&] { ++calls; });
+    const auto add = [&] {
+        auto slot = std::make_shared<Reentrant>(signal, freed);
+        return signal.connect([slot = std::move(slot)] { (*slot)(); });
+    };
+    add().disconnect();
+    expect(freed == 0, "slot is kept until the next emit");
+    signal.emit();
+    expect(freed == 1, "disconnected slot freed by emit");
+    expect(calls == 2 && signal.connectionCount() == 1, "other slots stay: " + std::to_string(calls));
+    add().release();
+    add().release();
+    signal.disconnectAll();
+    expect(freed == 3, "disconnectAll frees slots that use the signal");
+    expect(!counted.connected() && signal.connectionCount() == 0, "all slots disconnected");
+}
+
 void concurrentEmitAndConnect() {
     LMSignal<int> signal;
     std::atomic<int> sum = 0;
@@ -140,6 +180,7 @@ int main() {
     signalDiesFirst();
     queuedFromForeignThread();
     queuedDisconnectedBeforeDelivery();
+    slotUsesSignalWhenFreed();
     concurrentEmitAndConnect();
     if (gFailures == 0) std::cout << "LMSignal: all tests passed\n";
     return gFailures == 0 ? 0 : 1;

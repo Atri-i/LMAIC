@@ -112,11 +112,19 @@ public:
 
     void emit(const Args&... args) const {
         std::vector<std::shared_ptr<Slot>> snapshot;
+        std::vector<std::shared_ptr<Slot>> dropped;
         {
             std::lock_guard lock(mMutex);
-            std::erase_if(mSlots, [](const auto& s) { return !s->connected; });
-            snapshot = mSlots;
+            snapshot.reserve(mSlots.size());
+            for (const auto& slot : mSlots) {
+                if (slot->connected) snapshot.push_back(slot);
+            }
+            if (snapshot.size() != mSlots.size()) {
+                dropped = snapshot;
+                dropped.swap(mSlots);
+            }
         }
+        dropped.clear();
         for (const auto& slot : snapshot) {
             if (slot->connected) slot->function(args...);
         }
@@ -132,9 +140,10 @@ public:
     }
 
     void disconnectAll() noexcept {
+        std::vector<std::shared_ptr<Slot>> dropped;
         std::lock_guard lock(mMutex);
         for (auto& s : mSlots) s->connected = false;
-        mSlots.clear();
+        dropped.swap(mSlots);
     }
 
 private:
