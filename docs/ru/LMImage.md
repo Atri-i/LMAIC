@@ -71,6 +71,7 @@ int main() {
 - `decode` и `load` не говорят, что случилось: нет файла, незнакомый формат, испорченная или слишком большая картинка и нехватка памяти для пикселей одинаково дают `std::nullopt`.
 - Для пустой картинки и для слишком большой для этого формата `encodePng` и `encodeJpeg` возвращают пустую строку, а `savePng` и `saveJpeg` — `false`.
 - `LMImage(width, height, bytes)` бросает `std::invalid_argument`, если байтов не `width * height * 4`.
+- `LMImage(width, height)`, `LMImage(width, height, bytes)` и `resized` бросают `std::length_error`, если размер не помещается в адреса памяти, и `std::bad_alloc`, если памяти не хватает.
 - `pixel` и `setPixel` бросают `std::out_of_range`, если `x` или `y` вне картинки.
 - Сохранение пишет прямо в файл и не атомарно. Если это важно, используйте `LMFile::writeAtomic(path, picture.encodePng())`.
 

@@ -39,6 +39,7 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
     }
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    file.close();
     return static_cast<bool>(file);
 }
 

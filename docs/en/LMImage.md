@@ -71,6 +71,7 @@ It reads JPEG, PNG, GIF, BMP, TGA, PSD and PNM, and WebP if it is built in. It w
 - `decode` and `load` do not say why they failed: a missing file, an unknown format, a broken picture, one that is too large and a lack of memory for the pixels all give `std::nullopt`.
 - `encodePng` and `encodeJpeg` give an empty string for an empty picture and for one too large for the format; `savePng` and `saveJpeg` give `false`.
 - `LMImage(width, height, bytes)` throws `std::invalid_argument` if the number of bytes is not `width * height * 4`.
+- `LMImage(width, height)`, `LMImage(width, height, bytes)` and `resized` throw `std::length_error` if the size does not fit into memory addresses, and `std::bad_alloc` if there is not enough memory.
 - `pixel` and `setPixel` throw `std::out_of_range` if `x` or `y` is outside the picture.
 - Saving writes straight into the file and is not atomic. If that matters, use `LMFile::writeAtomic(path, picture.encodePng())`.
 

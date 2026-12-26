@@ -318,6 +318,12 @@ void hugeSides() {
     expect(refused([] { static_cast<void>(LMImage(1, 1).resized(half, half)); }), "resize to an overflowing size is refused");
 }
 
+#ifdef __linux__
+void fullDiskIsNoticed() {
+    expect(!LMImage(2, 2).savePng("/dev/full") && !LMImage(2, 2).saveJpeg("/dev/full"), "full disk is not a success");
+}
+#endif
+
 void jpegSizeLimit() {
     expect(LMImage(65536, 1).encodeJpeg().empty(), "too wide for jpeg");
     expect(!LMImage(65535, 1).encodeJpeg().empty(), "widest jpeg");
@@ -335,6 +341,9 @@ int main() {
     progressiveJpegIsWhole();
     pnmUsesItsMaximum();
     cameraRotation();
+#ifdef __linux__
+    fullDiskIsNoticed();
+#endif
     jpegSizeLimit();
     hugeSides();
     mirrorSwapsColumns();
