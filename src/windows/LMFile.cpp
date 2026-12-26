@@ -76,7 +76,8 @@ void append(const std::filesystem::path& path, std::string_view bytes) {
 
 namespace lmaic::file {
 
-void replaceAtomically(const std::filesystem::path& path, std::string_view bytes, Mode) {
+void replaceAtomically(const std::filesystem::path& link, std::string_view bytes, Mode) {
+    const auto path = linkTarget(link);
     static std::atomic<unsigned> counter{0};
     std::filesystem::path temporary;
     Handle file;

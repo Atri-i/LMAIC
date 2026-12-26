@@ -9,6 +9,8 @@ namespace {
 
 constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+constexpr int kMaxLinks = 40;
+
 int decodeChar(char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;
@@ -16,6 +18,22 @@ int decodeChar(char c) {
     if (c == '+' || c == '-') return 62;
     if (c == '/' || c == '_') return 63;
     return -1;
+}
+
+}
+
+namespace lmaic::file {
+
+std::filesystem::path linkTarget(std::filesystem::path path) {
+    const auto start = path;
+    std::error_code error;
+    for (int depth = 0; std::filesystem::is_symlink(path, error); ++depth) {
+        auto next = std::filesystem::read_symlink(path, error);
+        if (!error && depth == kMaxLinks) error = std::make_error_code(std::errc::too_many_symbolic_link_levels);
+        if (error) throw LMFileError("LMFile: cannot follow the link " + LMFile::toUtf8(start) + ": " + error.message());
+        path = path.parent_path() / next;
+    }
+    return path;
 }
 
 }
@@ -31,9 +49,7 @@ std::optional<std::string> tryRead(const std::filesystem::path& path) {
 }
 
 void writeAtomic(const std::filesystem::path& path, std::string_view bytes) {
-    std::error_code error;
-    const bool link = std::filesystem::is_symlink(path, error);
-    lmaic::file::replaceAtomically(link ? std::filesystem::weakly_canonical(path) : path, bytes, lmaic::file::Mode::Keep);
+    lmaic::file::replaceAtomically(path, bytes, lmaic::file::Mode::Keep);
 }
 
 std::string toUtf8(const std::filesystem::path& path) {

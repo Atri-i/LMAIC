@@ -51,6 +51,24 @@ int main() {
         LMFile::writeAtomic(dir / "link", "through link");
         expect(fs::is_symlink(dir / "link"), "symlink kept");
         expect(LMFile::read(file) == "through link", "write through symlink");
+        fs::create_directories(dir / "deep" / "er");
+        fs::create_symlink(fs::path("..") / "target.txt", dir / "deep" / "er" / "second");
+        fs::create_symlink(fs::path("deep") / "er" / "second", dir / "first");
+        LMFile::writeAtomic(dir / "first", "created");
+        expect(fs::is_symlink(dir / "first") && fs::is_symlink(dir / "deep" / "er" / "second"), "dangling link chain kept");
+        expect(LMFile::tryRead(dir / "deep" / "target.txt") == std::optional<std::string>("created"), "dangling link target created");
+        LMFile::writeAtomic(dir / "first", "again");
+        expect(LMFile::tryRead(dir / "deep" / "target.txt") == std::optional<std::string>("again"), "link chain followed");
+        fs::create_symlink("loop-b", dir / "loop-a");
+        fs::create_symlink("loop-a", dir / "loop-b");
+        bool refused = false;
+        try {
+            LMFile::writeAtomic(dir / "loop-a", "x");
+        } catch (const LMFileError&) {
+            refused = true;
+        } catch (const std::exception&) {
+        }
+        expect(refused && fs::is_symlink(dir / "loop-a"), "link loop throws LMFileError");
     } else {
         std::cout << "symlinks unavailable, link checks skipped\n";
     }

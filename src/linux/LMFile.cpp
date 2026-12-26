@@ -95,7 +95,8 @@ void append(const std::filesystem::path& path, std::string_view bytes) {
 
 namespace lmaic::file {
 
-void replaceAtomically(const std::filesystem::path& path, std::string_view bytes, Mode mode) {
+void replaceAtomically(const std::filesystem::path& link, std::string_view bytes, Mode mode) {
+    const auto path = linkTarget(link);
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) throw LMFileError(describe("cannot create temporary file for", path));
