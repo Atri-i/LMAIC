@@ -4,8 +4,6 @@
 
 Controls the user's desktop: presses keys, scrolls, pastes text, finds a browser window, minimizes and closes windows. Everything goes to the window that is active at that moment, like real input.
 
-**The error messages of this module are in Russian.** The table [below](#errors) translates them.
-
 ## Enable
 
 Optional module `Desktop`. It turns on `Process` as well:
@@ -74,36 +72,36 @@ A shortcut consists of names joined with `+`, without spaces. The names are thos
 
 - `typeText()` puts the text on the clipboard and presses Ctrl+V. The old clipboard content is lost, and programs that paste with another shortcut, such as many terminals, will not get the text.
 - The active window is checked right before the input, but the user can still switch windows in the last moment.
-- **On Linux `activeWindow()` and `browserWindow()` write ids differently**: the first in decimal, the second in hexadecimal. `key(shortcut, expectedWindow)` compares them as text, so with an id from `browserWindow()` it always fails. After `activateWindow(id)` take the id from `activeWindow()`, or use `browserKey()` as in the example.
+- Window ids are text in hexadecimal form, for example `0x1e00003`. Functions that take an id also accept the decimal form that `xdotool` prints, and `key(shortcut, expectedWindow)` compares the numbers, not the text.
 - On Linux `browserWindow()` hides failures: if `xprop` is missing or there is no X11 display, you get an empty string, as if no browser were open.
 - The functions block. On Linux each external program may take up to 5 seconds.
 
 ## Errors
 
-Everything is reported with `LMDesktopError`, which derives from `std::runtime_error`. The texts are in Russian, so do not show them to users who do not read it, and do not compare them in code.
+Everything is reported with `LMDesktopError`, which derives from `std::runtime_error`. The texts are in English. Show or log them, but do not compare them in code: they may change.
 
 | Text | Meaning | Where |
 |---|---|---|
-| `Некорректный идентификатор окна.` | The window id is not valid | Both |
-| `Некорректное сочетание клавиш.` | The shortcut is not valid | Both |
-| `Активное окно сменилось.` | Another window is active now | Both |
-| `Сначала открой браузер на переднем плане.` | The active window is not a browser | Both |
-| `Сначала открой вкладку с видео YouTube на переднем плане.` | The active tab is not a YouTube video | Both |
-| `Количество шагов должно быть от 1 до 30.` | The number of steps must be from 1 to 30 | Both |
-| `Укажи непустой текст без NUL размером до 16000 байт.` | The text is empty, contains NUL or is longer than 16000 bytes | Both |
-| `На рабочем столе нет свёрнутых окон.` | There are no minimized windows | Both |
-| `<program>: истекло время ожидания` | An external program took too long | Linux |
-| `<program>: код выхода <number>` | An external program failed | Linux |
-| `Неизвестная клавиша: <name>` | Unknown key | Windows |
-| `Нет активного окна.` | There is no active window | Windows |
-| `Окно уже закрыто.` | The window is closed | Windows |
-| `Windows не дала переключиться на окно.` | Windows did not allow switching to the window | Windows |
-| `Windows не дала закрыть окно.` | Windows did not allow closing the window | Windows |
-| `Windows не приняла ввод: у окна больше прав или экран заблокирован.` | The input was refused: the window has higher rights or the screen is locked | Windows |
-| `Буфер обмена занят другой программой.` | The clipboard is in use by another program | Windows |
-| `Не хватило памяти для буфера обмена.` | Not enough memory for the clipboard | Windows |
+| `invalid window id` | The text does not look like a window id | Both |
+| `invalid key combination` | The shortcut could not be understood | Both |
+| `the active window has changed` | Another window is active now | Both |
+| `the active window is not a browser` | `browserKey()` works only in a browser | Both |
+| `the active tab is not a YouTube video` | The window title has no ` - YouTube` | Both |
+| `the number of steps must be from 1 to 30` | Wrong `amount` for `scroll()` | Both |
+| `the text must have 1 to 16000 bytes and no NUL` | The text is empty, contains NUL or is longer than 16000 bytes | Both |
+| `there are no minimized windows` | There is nothing to bring back | Both |
+| `<program>: timed out` | An external program took too long | Linux |
+| `<program>: exit code <number>` | An external program failed | Linux |
+| `unknown key: <name>` | There is no such key name in the list | Windows |
+| `there is no active window` | No window is active | Windows |
+| `the window is closed` | There is no window with this id any more | Windows |
+| `Windows did not allow switching to the window` | The window did not become active within 2 seconds | Windows |
+| `Windows did not allow closing the window` | The request to close could not be sent to the window | Windows |
+| `Windows refused the input: the window has higher rights or the screen is locked` | The system rejected the key presses | Windows |
+| `the clipboard is in use by another program` | The text could not be put on the clipboard | Windows |
+| `not enough memory for the clipboard` | The system gave no memory | Windows |
 
-If a program such as `xdotool` is not installed, the text comes from [LMProcess](LMProcess.md) and is in English: `program not found: xdotool`.
+If a program such as `xdotool` is not installed, the text comes from [LMProcess](LMProcess.md): `program not found: xdotool`.
 
 ## Threads
 
@@ -120,6 +118,6 @@ The module keeps no state and may be called from any thread. Still, there is onl
 | `windowFullscreen()` | Toggles full screen | Presses F11 |
 | `windowFloat()` | Toggles floating and sets the tiled layout for the desktop | Restores the normal size |
 | `restoreWindow()` | The last hidden window that `bspc` reports on the current desktop | The topmost minimized window |
-| Window ids | Decimal or hexadecimal | Always hexadecimal |
+| Window ids | X11 window number, up to 32 bits | Window handle (`HWND`) |
 
 The automatic tests check arguments and errors, on Linux with stand-ins for the external programs. The Windows part was not tried with real browsers and windows.

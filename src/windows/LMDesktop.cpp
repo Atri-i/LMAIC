@@ -28,7 +28,7 @@ std::string windowId(HWND window) {
 HWND parseWindow(const std::string& window) {
     static const std::regex pattern("(0x[0-9a-fA-F]{1,16}|[0-9]{1,19})");
     if (!std::regex_match(window, pattern)) {
-        throw LMDesktopError("Некорректный идентификатор окна.");
+        throw LMDesktopError("invalid window id");
     }
     return reinterpret_cast<HWND>(static_cast<std::uintptr_t>(std::stoull(window, nullptr, window.starts_with("0x") ? 16 : 10)));
 }
@@ -41,18 +41,18 @@ struct Shortcut {
 Shortcut parseShortcut(const std::string& shortcut) {
     static const std::regex pattern("[A-Za-z0-9_][A-Za-z0-9_+\\-]*");
     if (shortcut.size() > 128 || !std::regex_match(shortcut, pattern)) {
-        throw LMDesktopError("Некорректное сочетание клавиш.");
+        throw LMDesktopError("invalid key combination");
     }
     Shortcut result;
     std::string_view rest = shortcut;
     for (auto plus = rest.find('+'); plus != std::string_view::npos; plus = rest.find('+')) {
         const auto modifier = lmaic::windows::modifierFor(rest.substr(0, plus));
-        if (!modifier) throw LMDesktopError("Некорректное сочетание клавиш.");
+        if (!modifier) throw LMDesktopError("invalid key combination");
         result.modifiers.push_back(*modifier == MOD_WIN ? VK_LWIN : *modifier == MOD_CONTROL ? VK_CONTROL : *modifier == MOD_ALT ? VK_MENU : VK_SHIFT);
         rest.remove_prefix(plus + 1);
     }
     const auto key = lmaic::windows::keyFor(rest);
-    if (!key) throw LMDesktopError("Неизвестная клавиша: " + std::string(rest));
+    if (!key) throw LMDesktopError("unknown key: " + std::string(rest));
     result.key = static_cast<WORD>(*key);
     return result;
 }
@@ -73,13 +73,13 @@ INPUT keyInput(WORD key, bool down) noexcept {
 
 void send(std::vector<INPUT>& inputs) {
     if (::SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) != inputs.size()) {
-        throw LMDesktopError("Windows не приняла ввод: у окна больше прав или экран заблокирован.");
+        throw LMDesktopError("Windows refused the input: the window has higher rights or the screen is locked");
     }
 }
 
 HWND foreground() {
     const HWND window = ::GetForegroundWindow();
-    if (!window) throw LMDesktopError("Нет активного окна.");
+    if (!window) throw LMDesktopError("there is no active window");
     return window;
 }
 
@@ -133,7 +133,7 @@ void raise(HWND window) {
     ::SendInput(1, &nothing, sizeof(INPUT));
     ::SetForegroundWindow(window);
     for (const auto deadline = std::chrono::steady_clock::now() + 2s; ::GetForegroundWindow() != window;) {
-        if (std::chrono::steady_clock::now() >= deadline) throw LMDesktopError("Windows не дала переключиться на окно.");
+        if (std::chrono::steady_clock::now() >= deadline) throw LMDesktopError("Windows did not allow switching to the window");
         std::this_thread::sleep_for(10ms);
     }
 }
@@ -146,7 +146,7 @@ void setClipboard(const std::string& text) {
     }
     const std::size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
     const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory) throw LMDesktopError("Не хватило памяти для буфера обмена.");
+    if (!memory) throw LMDesktopError("not enough memory for the clipboard");
     std::copy_n(wide.c_str(), wide.size() + 1, static_cast<wchar_t*>(::GlobalLock(memory)));
     ::GlobalUnlock(memory);
     const HWND owner = ::CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -162,7 +162,7 @@ void setClipboard(const std::string& text) {
     if (owner) ::DestroyWindow(owner);
     if (!stored) {
         ::GlobalFree(memory);
-        throw LMDesktopError("Буфер обмена занят другой программой.");
+        throw LMDesktopError("the clipboard is in use by another program");
     }
 }
 
@@ -188,7 +188,7 @@ std::string LMDesktop::browserWindow(const std::string&) {
 
 void LMDesktop::activateWindow(const std::string& window) {
     const HWND handle = parseWindow(window);
-    if (!::IsWindow(handle)) throw LMDesktopError("Окно уже закрыто.");
+    if (!::IsWindow(handle)) throw LMDesktopError("the window is closed");
     raise(handle);
 }
 
@@ -199,7 +199,7 @@ void LMDesktop::key(const std::string& shortcut) {
 
 void LMDesktop::key(const std::string& shortcut, const std::string& expectedWindow) {
     const auto parsed = parseShortcut(shortcut);
-    if (foreground() != parseWindow(expectedWindow)) throw LMDesktopError("Активное окно сменилось.");
+    if (foreground() != parseWindow(expectedWindow)) throw LMDesktopError("the active window has changed");
     std::vector<INPUT> inputs;
     for (const WORD held : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN}) {
         if (::GetAsyncKeyState(held) & 0x8000) inputs.push_back(keyInput(held, false));
@@ -215,16 +215,16 @@ void LMDesktop::browserKey(const std::string& shortcut, bool youtube) {
     static_cast<void>(parseShortcut(shortcut));
     const HWND window = foreground();
     if (browserOf(window).empty()) {
-        throw LMDesktopError("Сначала открой браузер на переднем плане.");
+        throw LMDesktopError("the active window is not a browser");
     }
     if (youtube && titleOf(window).find(L" - YouTube") == std::wstring::npos) {
-        throw LMDesktopError("Сначала открой вкладку с видео YouTube на переднем плане.");
+        throw LMDesktopError("the active tab is not a YouTube video");
     }
     key(shortcut, windowId(window));
 }
 
 void LMDesktop::scroll(bool up, int amount) {
-    if (amount < 1 || amount > 30) throw LMDesktopError("Количество шагов должно быть от 1 до 30.");
+    if (amount < 1 || amount > 30) throw LMDesktopError("the number of steps must be from 1 to 30");
     INPUT step{};
     step.type = INPUT_MOUSE;
     step.mi.dwFlags = MOUSEEVENTF_WHEEL;
@@ -235,7 +235,7 @@ void LMDesktop::scroll(bool up, int amount) {
 
 void LMDesktop::typeText(const std::string& text) {
     if (text.empty() || text.size() > 16000 || text.find('\0') != std::string::npos) {
-        throw LMDesktopError("Укажи непустой текст без NUL размером до 16000 байт.");
+        throw LMDesktopError("the text must have 1 to 16000 bytes and no NUL");
     }
     const auto window = activeWindow();
     setClipboard(text);
@@ -246,11 +246,11 @@ void LMDesktop::restoreWindow() {
     for (const HWND window : topWindows()) {
         if (::IsIconic(window) && !cloaked(window)) return raise(window);
     }
-    throw LMDesktopError("На рабочем столе нет свёрнутых окон.");
+    throw LMDesktopError("there are no minimized windows");
 }
 
 void LMDesktop::windowClose() {
-    if (!::PostMessageW(foreground(), WM_CLOSE, 0, 0)) throw LMDesktopError("Windows не дала закрыть окно.");
+    if (!::PostMessageW(foreground(), WM_CLOSE, 0, 0)) throw LMDesktopError("Windows did not allow closing the window");
 }
 
 void LMDesktop::windowMinimize() {

@@ -104,24 +104,38 @@ private:
     std::string oldPath;
 };
 
-void expectError(const std::function<void()>& operation, const std::string& message) {
-    bool caught = false;
+void expectError(const std::function<void()>& operation, const std::string& text, const std::string& message) {
+    std::string caught = "no error";
     try {
         operation();
-    } catch (const LMDesktopError&) {
-        caught = true;
+    } catch (const LMDesktopError& error) {
+        caught = error.what();
     }
-    expect(caught, message);
+    expect(caught == text, message + ": " + caught);
 }
 
 void inputTests(Fixture& fixture) {
-    expect(LMDesktop::activeWindow() == "123", "active window result");
+    expect(LMDesktop::activeWindow() == "0x7b", "active window in hexadecimal form");
     LMDesktop::key("ctrl+c");
     expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+c"), "keyboard shortcut delivered");
     LMDesktop::key("ctrl+shift+p", "123");
     expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+shift+p"), "private window shortcut with expected focus");
+    for (const std::string id : {"0x7b", "0x7B", "0x0000007b", "0000000123"}) {
+        fixture.reset();
+        LMDesktop::key("ctrl+l", id);
+        expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+l"), "same window in another form: " + id);
+    }
     fixture.reset();
-    expectError([] { LMDesktop::key("ctrl+c", "456"); }, "changed focus rejects shortcut");
+    write(fixture.directory / "active", "0x7b");
+    LMDesktop::key("ctrl+l", "123");
+    expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+l"), "hexadecimal answer of xdotool");
+    fixture.reset();
+    for (const std::string id : {"", "0x", "x7b", "-123", "+123", " 123", "123 ", "7b", "4294967419", "0x10000007b", "99999999999999999999999999999999",
+                                 "0xffffffffffffffffffffffffffffffffff"}) {
+        expectError([&] { LMDesktop::key("ctrl+l", id); }, "invalid window id", "bad window id rejected: " + id);
+    }
+    expect(read(fixture.directory / "calls").empty(), "bad window ids never reach backend");
+    expectError([] { LMDesktop::key("ctrl+c", "456"); }, "the active window has changed", "changed focus rejects shortcut");
     expect(!fixture.called("xdotool|key|--clearmodifiers|ctrl+c"), "changed focus causes no input");
     fixture.reset();
     LMDesktop::scroll(true, 3);
@@ -129,13 +143,13 @@ void inputTests(Fixture& fixture) {
     expect(fixture.called("xdotool|click|--repeat|3|4"), "scroll upward");
     expect(fixture.called("xdotool|click|--repeat|30|5"), "scroll downward");
     fixture.reset();
-    expectError([] { LMDesktop::scroll(true, 0); }, "zero scroll rejected");
-    expectError([] { LMDesktop::scroll(false, 31); }, "oversized scroll rejected");
-    expectError([] { LMDesktop::key("--window"); }, "option injection rejected");
-    expectError([] { LMDesktop::key("ctrl+c\nReturn"); }, "newline in shortcut rejected");
-    expectError([] { LMDesktop::typeText(""); }, "empty text rejected");
-    expectError([] { LMDesktop::typeText(std::string("a\0b", 3)); }, "NUL text rejected");
-    expectError([] { LMDesktop::typeText(std::string(16001, 'a')); }, "oversized text rejected");
+    expectError([] { LMDesktop::scroll(true, 0); }, "the number of steps must be from 1 to 30", "zero scroll rejected");
+    expectError([] { LMDesktop::scroll(false, 31); }, "the number of steps must be from 1 to 30", "oversized scroll rejected");
+    expectError([] { LMDesktop::key("--window"); }, "invalid key combination", "option injection rejected");
+    expectError([] { LMDesktop::key("ctrl+c\nReturn"); }, "invalid key combination", "newline in shortcut rejected");
+    expectError([] { LMDesktop::typeText(""); }, "the text must have 1 to 16000 bytes and no NUL", "empty text rejected");
+    expectError([] { LMDesktop::typeText(std::string("a\0b", 3)); }, "the text must have 1 to 16000 bytes and no NUL", "NUL text rejected");
+    expectError([] { LMDesktop::typeText(std::string(16001, 'a')); }, "the text must have 1 to 16000 bytes and no NUL", "oversized text rejected");
     expect(read(fixture.directory / "calls").empty(), "invalid arguments never reach backend");
     const std::string text = "Луна, привет!\n$(literal) `literal`";
     LMDesktop::typeText(text);
@@ -143,7 +157,7 @@ void inputTests(Fixture& fixture) {
     expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+v"), "text pasted");
     fixture.reset();
     write(fixture.directory / "switch-focus", "yes");
-    expectError([] { LMDesktop::typeText("test"); }, "focus change during clipboard update rejected");
+    expectError([] { LMDesktop::typeText("test"); }, "the active window has changed", "focus change during clipboard update rejected");
     expect(!fixture.called("xdotool|key|--clearmodifiers|ctrl+v"), "focus change prevents paste");
 }
 
@@ -154,11 +168,11 @@ void browserTests(Fixture& fixture) {
     expect(fixture.called("xdotool|key|--clearmodifiers|k"), "YouTube key delivered");
     fixture.reset();
     write(fixture.directory / "class", "WM_CLASS(STRING) = \"terminal\", \"Terminal\"");
-    expectError([] { LMDesktop::browserKey("ctrl+t"); }, "non-browser rejected");
+    expectError([] { LMDesktop::browserKey("ctrl+t"); }, "the active window is not a browser", "non-browser rejected");
     expect(!fixture.called("xdotool|key|--clearmodifiers|ctrl+t"), "non-browser gets no shortcut");
     fixture.reset();
     write(fixture.directory / "title", "Other page — Mozilla Firefox");
-    expectError([] { LMDesktop::browserKey("k", true); }, "non-YouTube page rejected");
+    expectError([] { LMDesktop::browserKey("k", true); }, "the active tab is not a YouTube video", "non-YouTube page rejected");
     expect(!fixture.called("xdotool|key|--clearmodifiers|k"), "non-YouTube page gets no input");
 }
 
@@ -187,7 +201,15 @@ void browserWindowTests(Fixture& fixture) {
     write(fixture.directory / "fail", "");
     LMDesktop::activateWindow("0xa2");
     expect(fixture.called("xdotool|windowactivate|--sync|0xa2"), "window activated");
-    expectError([] { LMDesktop::activateWindow("--sync"); }, "option injection in window id rejected");
+    LMDesktop::activateWindow("0163");
+    expect(fixture.called("xdotool|windowactivate|--sync|0xa3"), "leading zero does not mean octal");
+    window("0xa1", "firefox-esr", "1");
+    write(fixture.directory / "active", "161");
+    const auto browser = LMDesktop::browserWindow();
+    expect(browser == LMDesktop::activeWindow(), "browser and active window have one form");
+    LMDesktop::key("ctrl+t", browser);
+    expect(fixture.called("xdotool|key|--clearmodifiers|ctrl+t"), "id of the browser window accepted by key");
+    expectError([] { LMDesktop::activateWindow("--sync"); }, "invalid window id", "option injection in window id rejected");
 }
 
 void windowTests(Fixture& fixture) {
@@ -208,10 +230,10 @@ void windowTests(Fixture& fixture) {
     expect(fixture.called("bspc|node|0x222|-g|hidden=off|-f"), "last hidden window restored");
     fixture.reset();
     write(fixture.directory / "hidden", "");
-    expectError([] { LMDesktop::restoreWindow(); }, "no hidden window rejected");
+    expectError([] { LMDesktop::restoreWindow(); }, "there are no minimized windows", "no hidden window rejected");
     fixture.reset();
     write(fixture.directory / "fail", "bspc");
-    expectError([] { LMDesktop::windowMaximize(); }, "backend failure reported");
+    expectError([] { LMDesktop::windowMaximize(); }, "bspc: exit code 7", "backend failure reported");
     expect(!fixture.called("bspc|desktop|focused|-l|monocle"), "failed first step stops compound action");
 }
 
