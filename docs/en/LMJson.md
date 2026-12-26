@@ -105,7 +105,7 @@ Rules for the macros:
 | `parse(text)` | parses text; throws `LMJsonError` with the line and column |
 | `tryParse(text)` | the same, but gives `std::nullopt` instead |
 | `load(path)` | reads and parses a file; throws `LMJsonError` |
-| `save(path, indent = 2)` | writes the file through a temporary one; returns `false` on failure |
+| `save(path, indent = 2)` | writes the file through a temporary one; returns `false` on failure or if the value has more than 512 levels |
 | `dump(indent = -1)` | the text: `-1` in one line, `0` and more with line breaks and that many spaces |
 | `type()`, `isNull()`, `isBool()`, `isNumber()`, `isInteger()`, `isString()`, `isArray()`, `isObject()` | what is inside |
 | `asBool`, `asNumber`, `asInt`, `asString` | the value, or the fallback you pass if the type is different |
@@ -137,7 +137,7 @@ Ready conversions: `bool`, integers, `float`, `double`, `std::string`, `std::opt
 - Objects keep the order of fields. Search is linear, so this is not the type for an object with many thousands of keys.
 - If a key repeats, the last value wins.
 - Integers are kept as `int64_t`. Larger ones become `double` and lose precision. `1.0` is written as `1`; NaN and infinity are written as `null`.
-- The parser is strict: no comments, no trailing commas, valid UTF-8 only, at most 512 levels. A byte order mark at the start is skipped.
+- The parser is strict: no comments, no trailing commas, valid UTF-8 only, at most 512 levels. A number too close to zero for `double` becomes 0, a too large one is an error. A byte order mark at the start is skipped.
 - `dump` and `save` always write valid JSON: bytes that are not valid UTF-8 become U+FFFD (`�`), one for each bad byte.
 - You may assign a value from inside itself: `json = json["result"]`, `json["copy"] = json["name"]` and `json.push(json)` are safe.
 - For structs, a missing field or `null` leaves the value that is already there, even for `std::optional`. A required key must be present but may be `null`.

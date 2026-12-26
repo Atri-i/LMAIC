@@ -4,6 +4,7 @@
 #include "LMTestPlatform.h"
 
 #include <atomic>
+#include <chrono>
 #include <limits>
 #include <system_error>
 #include <type_traits>
@@ -272,6 +273,53 @@ void voskResult() {
     expect(final["result"][1]["conf"].asNumber() == 0.98, "vosk conf");
 }
 
+void numbersNearZero() {
+    for (const std::string text : {"1e-400", "0.0000001e-350", "1e-99999999999999999999", "0e99999999999999999999"}) {
+        const auto json = LMJson::tryParse(text);
+        expect(json && json->isNumber() && json->asNumber(1) == 0, "becomes zero: " + text);
+    }
+    const auto negative = LMJson::tryParse("-1e-400");
+    expect(negative && negative->asNumber(1) == 0 && std::signbit(negative->asNumber(1)), "negative zero keeps its sign");
+    const std::string zeros(400, '0');
+    expect(LMJson::tryParse("0." + zeros + "1").has_value(), "tiny number without an exponent");
+    expect(LMJson::parse("0." + zeros + "1e401").asNumber() == 1, "tiny digits with a large exponent");
+    expect(LMJson::parse("5e-324").asNumber() > 0, "smallest double is kept");
+    for (const std::string text : {"1e400", "-1e400", "0.001e400", "1e99999999999999999999"}) {
+        expect(!LMJson::tryParse(text), "still too large: " + text);
+    }
+    expect(!LMJson::tryParse("1" + zeros), "too large without an exponent");
+}
+
+void largeObjects() {
+    constexpr int count = 100000;
+    std::string text = "{";
+    for (int i = 0; i < count; ++i) text += "\"key" + std::to_string(i) + "\":" + std::to_string(i) + ",";
+    text += "\"key3\":-3,\"key50000\":-50000}";
+    const auto begin = std::chrono::steady_clock::now();
+    const auto json = LMJson::parse(text);
+    expect(std::chrono::steady_clock::now() - begin < std::chrono::seconds(5), "large object is parsed quickly");
+    const auto& members = json.object();
+    expect(members.size() == count, "repeated keys are not added");
+    bool ordered = true;
+    for (int i = 0; i < count && ordered; ++i) {
+        const auto& [key, value] = members[static_cast<size_t>(i)];
+        ordered = key == "key" + std::to_string(i) && value.asInt() == (i == 3 || i == 50000 ? -i : i);
+    }
+    expect(ordered, "large object keeps the order, the last repeated value wins");
+}
+
+LMJson nested(int levels) {
+    LMJson json;
+    for (int i = 0; i < levels; ++i) {
+        LMJson outer;
+        if (i % 2) outer["a"] = std::move(json);
+        else outer = LMJson(LMJson::Array{});
+        if (i % 2 == 0) outer.push(std::move(json));
+        json = std::move(outer);
+    }
+    return json;
+}
+
 void files() {
     const auto dir = std::filesystem::temp_directory_path() / ("lmaic-json-" + std::to_string(lmtest::processId()));
     std::filesystem::create_directories(dir);
@@ -298,6 +346,9 @@ void files() {
     }
     expect(message.find("bad.json") != std::string::npos && message.find("line 1") != std::string::npos,
            "load error names file and position");
+    expect(nested(512).save(dir / "deep.json") && LMJson::load(dir / "deep.json") == nested(512), "512 levels can be saved and loaded");
+    expect(!nested(513).save(dir / "deep.json"), "deeper value is not saved");
+    expect(LMJson::load(dir / "deep.json") == nested(512), "refused save leaves the old file");
     expect(!json.save(dir / "no-such-dir" / "x.json"), "save to missing dir fails");
     const LMJson broken("\xD0");
     expect(broken.save(dir / "utf8.json") && LMJson::load(dir / "utf8.json").asString() == "\xEF\xBF\xBD", "saved broken utf-8 can be loaded");
@@ -344,6 +395,8 @@ int main() {
     scalarsAndTypes();
     roundTrip();
     numbers();
+    numbersNearZero();
+    largeObjects();
     escapes();
     unicode();
     errors();

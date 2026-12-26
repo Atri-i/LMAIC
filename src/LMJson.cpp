@@ -4,9 +4,11 @@
 #include "LMAIC/LMFile.h"
 #include "LMFileReplace.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <charconv>
 #include <cmath>
+#include <map>
 #include <system_error>
 
 namespace lmaic::json {
@@ -14,6 +16,52 @@ namespace lmaic::json {
 namespace {
 
 constexpr int kMaxDepth = 512;
+constexpr size_t kIndexedObjectSize = 16;
+
+bool depthFits(const LMJson& json, int depth) {
+    if (!json.isArray() && !json.isObject()) {
+        return true;
+    }
+    if (depth >= kMaxDepth) {
+        return false;
+    }
+    for (const auto& item : json.array()) {
+        if (!depthFits(item, depth + 1)) {
+            return false;
+        }
+    }
+    for (const auto& member : json.object()) {
+        if (!depthFits(member.second, depth + 1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Only for a valid JSON number that does not fit into double: tells a number too close to zero from a too large one.
+bool tooSmall(std::string_view number) noexcept {
+    if (number.starts_with('-')) {
+        number.remove_prefix(1);
+    }
+    const auto mark = std::min(number.find_first_of("eE"), number.size());
+    const auto digits = number.substr(0, mark);
+    const auto first = digits.find_first_not_of("0.");
+    if (first == std::string_view::npos) {
+        return true;
+    }
+    const auto point = std::min(digits.find('.'), digits.size());
+    const auto magnitude = static_cast<int64_t>(point) - static_cast<int64_t>(first);
+    auto power = number.substr(std::min(mark + 1, number.size()));
+    const bool negative = power.starts_with('-');
+    if (negative || power.starts_with('+')) {
+        power.remove_prefix(1);
+    }
+    int64_t exponent = 0;
+    if (!power.empty() && std::from_chars(power.data(), power.data() + power.size(), exponent).ec != std::errc{}) {
+        return negative;
+    }
+    return negative ? magnitude < exponent : magnitude < -exponent;
+}
 
 size_t utf8Sequence(std::string_view text) noexcept {
     const auto lead = static_cast<unsigned char>(text.front());
@@ -137,12 +185,26 @@ private:
         }
     }
 
+    static size_t findMember(const LMJson::Object& members, std::map<std::string, size_t, std::less<>>& index, const std::string& key) {
+        if (members.size() < kIndexedObjectSize) {
+            const auto found = std::find_if(members.begin(), members.end(), [&](const auto& member) { return member.first == key; });
+            return static_cast<size_t>(found - members.begin());
+        }
+        if (index.empty()) {
+            for (size_t i = 0; i < members.size(); ++i) {
+                index.emplace(members[i].first, i);
+            }
+        }
+        return index.emplace(key, members.size()).first->second;
+    }
+
     LMJson object(int depth) {
         if (depth > kMaxDepth) {
             fail("nesting too deep");
         }
         ++mPos;
         LMJson::Object result;
+        std::map<std::string, size_t, std::less<>> index;
         skipSpace();
         if (peek() == '}') {
             ++mPos;
@@ -161,15 +223,9 @@ private:
             ++mPos;
             skipSpace();
             LMJson item = value(depth);
-            bool replaced = false;
-            for (auto& [existing, existingValue] : result) {
-                if (existing == key) {
-                    existingValue = std::move(item);
-                    replaced = true;
-                    break;
-                }
-            }
-            if (!replaced) {
+            if (const size_t at = findMember(result, index, key); at < result.size()) {
+                result[at].second = std::move(item);
+            } else {
                 result.emplace_back(std::move(key), std::move(item));
             }
             skipSpace();
@@ -373,6 +429,9 @@ private:
         }
         double value = 0;
         const auto [ptr, ec] = std::from_chars(first, last, value);
+        if (ec == std::errc::result_out_of_range && tooSmall({first, last})) {
+            return LMJson(*first == '-' ? -0.0 : 0.0);
+        }
         if (ec != std::errc{} || ptr != last || !std::isfinite(value)) {
             failAt("number out of range", start);
         }
@@ -548,6 +607,9 @@ LMJson LMJson::load(const std::filesystem::path& path) {
 }
 
 bool LMJson::save(const std::filesystem::path& path, int indent) const {
+    if (!lmaic::json::depthFits(*this, 0)) {
+        return false;
+    }
     try {
         lmaic::file::replaceAtomically(path, dump(indent) + '\n', lmaic::file::Mode::Private);
         return true;
