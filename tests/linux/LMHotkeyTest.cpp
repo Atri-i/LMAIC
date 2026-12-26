@@ -526,6 +526,21 @@ void restartFromHandler() {
     press();
     expect(wait([&] { return presses == 2; }), "keys work after stop and start in a handler");
     expect(hotkey.running(), "running after a restart in a handler");
+    bool everyTime = true;
+    for (int count = 3; count <= 30 && everyTime; ++count) {
+        press();
+        everyTime = wait([&] { return presses == count && server.pending() == 0; });
+    }
+    expect(everyTime, "restart in a handler works many times in a row");
+    for (int count = 31; count <= 60 && everyTime; ++count) {
+        hotkey.stop();
+        everyTime = !hotkey.running();
+        hotkey.start();
+        everyTime = everyTime && hotkey.running();
+        press();
+        everyTime = everyTime && wait([&] { return presses == count && server.pending() == 0; });
+    }
+    expect(everyTime, "restart from outside works many times in a row");
     hotkey.stop();
     expect(!hotkey.running(), "stopped from outside");
 
