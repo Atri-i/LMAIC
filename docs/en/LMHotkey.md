@@ -99,7 +99,7 @@ hotkeys.add("ctrl + alt + m", [handle = loop.handle()](bool pressed) {
 });
 ```
 
-`add()` and `remove()` may be called from any thread and from a handler. Call `start()` and `stop()` from one thread. Never destroy the `LMHotkey` object inside its own handler.
+`add()` and `remove()` may be called from any thread and from a handler. Call `start()` and `stop()` from one thread or from a handler. Never destroy the `LMHotkey` object inside its own handler.
 
 An exception that leaves a handler is written to the [log](LMLogger.md) as an error with the tag `LMHotkey`, and the hotkeys go on working. Your program does not learn about it in any other way, so catch what matters inside the handler.
 

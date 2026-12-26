@@ -501,6 +501,64 @@ void pushToTalkPressHoldRelease() {
 }
 #endif
 
+void restartFromHandler() {
+    FakeServer server;
+    LMHotkey hotkey;
+    std::atomic_int presses{0};
+    const auto wait = [](const auto& ready) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!ready() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready();
+    };
+    const auto press = [&] {
+        server.send(KeyPress);
+        server.send(KeyRelease);
+    };
+    expect(hotkey.add("super+z", [&](bool pressed) {
+        if (!pressed) return;
+        hotkey.stop();
+        hotkey.start();
+        ++presses;
+    }), "add a restarting handler");
+    hotkey.start();
+    press();
+    expect(wait([&] { return presses == 1 && server.pending() == 0; }), "first press before a restart");
+    press();
+    expect(wait([&] { return presses == 2; }), "keys work after stop and start in a handler");
+    expect(hotkey.running(), "running after a restart in a handler");
+    hotkey.stop();
+    expect(!hotkey.running(), "stopped from outside");
+
+    std::atomic_bool entered{false};
+    std::atomic_bool proceed{false};
+    expect(hotkey.add("super+z", [&](bool pressed) {
+        if (!pressed) return;
+        entered = true;
+        while (!proceed) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        hotkey.stop();
+        hotkey.start();
+    }), "replace the handler");
+    hotkey.start();
+    press();
+    expect(wait([&] { return entered.load(); }), "handler entered");
+    std::thread release([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        proceed = true;
+    });
+    hotkey.stop();
+    release.join();
+    expect(!hotkey.running(), "start in a handler does not cancel a stop from outside");
+
+    expect(hotkey.add("super+z", [&](bool pressed) {
+        if (pressed) hotkey.stop();
+    }), "add a stopping handler");
+    hotkey.start();
+    press();
+    expect(wait([&] { return !hotkey.running(); }), "stop in a handler ends the calls");
+    hotkey.start();
+    expect(hotkey.running(), "start from outside after a stop in a handler");
+}
+
 }
 
 int main() {
@@ -508,6 +566,7 @@ int main() {
     parseRejectsGarbage();
     toStringRoundTrips();
     handlerExceptionsAreLogged();
+    restartFromHandler();
 
     if (lmaic::hotkey::displayAvailable()) {
         startStopIsQuick();

@@ -32,6 +32,7 @@ std::vector<Display*> gDisplays;
 XErrorHandler gPrevious = nullptr;
 thread_local Display* tCaptureDisplay = nullptr;
 thread_local int tCaptureError = 0;
+thread_local const void* tHandling = nullptr;
 
 int onXError(Display* display, XErrorEvent* event) {
     if (display == tCaptureDisplay) {
@@ -292,6 +293,7 @@ struct LMHotkey::State {
     std::thread mThread{};
     std::atomic_bool mRunning{false};
     std::atomic_bool mStopRequested{false};
+    bool mEnding = false;
 
     void wake() const {
         const char byte = 'w';
@@ -374,6 +376,7 @@ struct LMHotkey::State {
     }
 
     void run() {
+        tHandling = this;
         std::array<pollfd, 2> fds{{
             {ConnectionNumber(mDisplay), POLLIN, 0},
             {mWakeRead, POLLIN, 0},
@@ -514,17 +517,19 @@ void LMHotkey::remove(std::string_view combo) {
 
 void LMHotkey::start() {
     auto& state = *mState;
-    if (state.mRunning.load()) {
+    if (tHandling == &state) {
+        std::lock_guard lock(state.mMutex);
+        if (!state.mEnding) {
+            state.mStopRequested.store(false);
+        }
         return;
     }
-    if (state.mThread.joinable()) {
-        if (state.mThread.get_id() == std::this_thread::get_id()) {
-            state.mThread.detach();
-        } else {
-            state.mThread.join();
-        }
+    if (state.mRunning.load() && !state.mStopRequested.load()) {
+        return;
     }
+    stop();
     state.drainWake();
+    state.mEnding = false;
     state.mStopRequested.store(false);
     state.mRunning.store(true);
     state.mThread = std::thread([&state] { state.run(); });
@@ -532,12 +537,17 @@ void LMHotkey::start() {
 
 void LMHotkey::stop() {
     auto& state = *mState;
-    if (!state.mThread.joinable()) {
+    const bool inside = tHandling == &state;
+    if (!inside && !state.mThread.joinable()) {
         return;
     }
-    state.mStopRequested.store(true);
+    {
+        std::lock_guard lock(state.mMutex);
+        state.mStopRequested.store(true);
+        state.mEnding = state.mEnding || !inside;
+    }
     state.wake();
-    if (state.mThread.get_id() == std::this_thread::get_id()) {
+    if (inside) {
         return;
     }
     state.mThread.join();
