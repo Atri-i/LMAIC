@@ -3,15 +3,19 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -138,6 +142,56 @@ void timeoutKills() {
     expect(fast.ok() && !fast.timedOut, "timeout not triggered for fast child");
 }
 
+bool gone(pid_t pid) {
+    for (int i = 0; i < 100; ++i) {
+        std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+        std::string line;
+        if (!std::getline(stat, line) || line[line.rfind(')') + 2] == 'Z') {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+void timeoutEndsWholeGroup() {
+    const auto start = Clock::now();
+    auto result = LMProcess::run({"sh", "-c", "(trap '' TERM; echo ready; exec sleep 5) & echo $!; wait"},
+                                 {.timeout = std::chrono::milliseconds(200)});
+    const auto took = Clock::now() - start;
+    pid_t child = 0;
+    for (std::istringstream lines(result.out); lines.good() && child == 0;) {
+        std::string line;
+        std::getline(lines, line);
+        if (line != "ready") {
+            child = static_cast<pid_t>(std::strtol(line.c_str(), nullptr, 10));
+        }
+    }
+    expect(result.timedOut && result.exitCode == -1, "parent of a stubborn child ended by SIGTERM");
+    expect(child > 0 && result.out.find("ready") != std::string::npos, "stubborn child started");
+    const bool ended = child > 0 && gone(child);
+    expect(ended, "child ignoring SIGTERM is killed together with the group");
+    if (child > 0 && !ended) {
+        kill(child, SIGKILL);
+    }
+    expect(took >= std::chrono::milliseconds(390) && took < std::chrono::milliseconds(1500), "group gets the grace period");
+
+    auto polite = LMProcess::run({"sh", "-c", "(trap 'sleep 0.05; echo bye; exit' TERM; echo ready; while :; do sleep 0.01; done) & wait"},
+                                 {.timeout = std::chrono::milliseconds(200)});
+    expect(polite.timedOut && polite.out == "ready\nbye\n", "child may finish its work during the grace period: " + polite.out);
+}
+
+void timeoutHoldsUnderFlood() {
+    auto worst = Clock::duration::zero();
+    for (int i = 0; i < 10; ++i) {
+        const auto start = Clock::now();
+        expect(LMProcess::run({"yes"}, {.timeout = std::chrono::milliseconds(50)}).timedOut, "endless output timed out");
+        worst = std::max(worst, Clock::now() - start);
+    }
+    expect(worst < std::chrono::milliseconds(500), "endless output does not hold the timeout back: " +
+                                                       std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(worst).count()) + " ms");
+}
+
 void missingProgramThrows() {
     std::string message;
     try {
@@ -253,6 +307,8 @@ int main() {
     bigBothStreams();
     envAndWorkdir();
     timeoutKills();
+    timeoutEndsWholeGroup();
+    timeoutHoldsUnderFlood();
     missingProgramThrows();
     whichFinds();
     fdsNotInherited();

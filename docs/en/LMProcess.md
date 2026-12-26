@@ -83,7 +83,7 @@ if (!LMProcess::spawnDetached({"xdg-open", "https://example.com"})) {
 - A non-zero exit code is not an exception. Look at `ok()` or `exitCode`.
 - The output is collected in memory without a limit, and you get it only at the end.
 - A running `run()` can be stopped only by its `timeout`.
-- `run()` waits for the program itself, not for its children. If the program leaves a child behind that keeps stdout open, `run()` still returns.
+- `run()` waits for the program itself, not for its children. If the program leaves a child behind that keeps stdout open, `run()` still returns. After a timeout it is different: `run()` returns only when the whole group has ended or has been killed, at most about 200 ms after the limit.
 - `argv[0]` is looked up in the `PATH` of your program. A `PATH` in `env` does not change the search.
 - Shell features such as `*`, `|` and `$HOME` do not work. If you need them, run a shell: `{"sh", "-c", "..."}`. Never build that string from untrusted text.
 - `spawnDetached()` throws away the output of the program and takes no options.
@@ -111,7 +111,7 @@ All functions may be called from any number of threads at the same time.
 | | Linux | Windows |
 |---|---|---|
 | How a program is started | `posix_spawnp`, in its own process group | `CreateProcessW` without a console window, in its own job |
-| Timeout | `SIGTERM` to the whole group, 200 ms later `SIGKILL`. `exitCode` is `-1`, or the code the program returned if it handled `SIGTERM` | All its processes are ended at once, `exitCode` is `-1` |
+| Timeout | `SIGTERM` to the whole group, 200 ms later `SIGKILL` to all that is left of it. `exitCode` is `-1`, or the code the program returned if it handled `SIGTERM` | All its processes are ended at once, `exitCode` is `-1` |
 | Crash | Killed by a signal: `-1` | A system error code (`0xC…`): `-1` |
 | Program names | An executable file | `.exe` may be left out, extensions come from `PATHEXT` |
 | Relative program path with `workdir` | Counted from `workdir` | Counted from `workdir` |

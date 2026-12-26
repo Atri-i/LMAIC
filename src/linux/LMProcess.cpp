@@ -164,9 +164,11 @@ int reap(pid_t pid, bool block) noexcept {
     }
 }
 
-bool drain(Fd& fd, std::string& into) {
+void drain(Fd& fd, std::string& into) {
+    constexpr size_t limit = 1024 * 1024;
+    const auto before = into.size();
     char buffer[65536];
-    while (true) {
+    while (into.size() - before < limit) {
         const auto got = ::read(fd.get(), buffer, sizeof(buffer));
         if (got > 0) {
             into.append(buffer, static_cast<size_t>(got));
@@ -175,11 +177,10 @@ bool drain(Fd& fd, std::string& into) {
         if (got < 0 && errno == EINTR) {
             continue;
         }
-        if (got < 0 && errno == EAGAIN) {
-            return true;
+        if (got == 0 || errno != EAGAIN) {
+            fd.reset();
         }
-        fd.reset();
-        return false;
+        return;
     }
 }
 
@@ -400,12 +401,24 @@ LMProcessResult LMProcess::run(const std::vector<std::string>& argv, const LMPro
         }
     }
 
-    if (outPipe.read.valid()) {
-        drain(outPipe.read, result.out);
+    const auto drainRest = [&] {
+        if (outPipe.read.valid()) {
+            drain(outPipe.read, result.out);
+        }
+        if (errPipe.read.valid()) {
+            drain(errPipe.read, result.err);
+        }
+    };
+    while (termSent && !killSent && ::kill(-pid, 0) == 0) {
+        if (Clock::now() >= deadline) {
+            ::kill(-pid, SIGKILL);
+            killSent = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        drainRest();
     }
-    if (errPipe.read.valid()) {
-        drain(errPipe.read, result.err);
-    }
+    drainRest();
     result.exitCode = exitCode;
     return result;
 }
