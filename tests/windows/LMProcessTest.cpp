@@ -129,6 +129,8 @@ void timeouts(const fs::path& directory) {
     const auto slow = LMProcess::run(self({"sleep", "5000"}), {.timeout = 200ms});
     expect(slow.timedOut && slow.exitCode == -1 && !slow.ok(), "timeout flagged");
     expect(Clock::now() - start < 1500ms, "timeout respected");
+    const auto endless = LMProcess::run(self({"sleep", "50"}), {.timeout = std::chrono::milliseconds::max()});
+    expect(endless.ok() && !endless.timedOut, "longest timeout does not overflow");
     const auto marker = directory / "grandchild";
     expect(LMProcess::run(self({"tree", LMFile::toUtf8(marker)}), {.timeout = 700ms}).timedOut, "tree timed out");
     std::this_thread::sleep_for(1800ms);

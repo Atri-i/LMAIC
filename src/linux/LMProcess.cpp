@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <limits>
 #include <system_error>
 #include <thread>
 
@@ -239,12 +240,17 @@ private:
 
 using Clock = std::chrono::steady_clock;
 
+[[nodiscard]] Clock::time_point deadlineAfter(Clock::time_point start, std::chrono::milliseconds timeout) noexcept {
+    const auto longest = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::time_point::max() - start);
+    return start + std::min(timeout, longest);
+}
+
 [[nodiscard]] int pollWait(Clock::time_point until, bool hasLimit, int cap) {
     if (!hasLimit) {
         return cap;
     }
     const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now()).count();
-    const int ms = left < 0 ? 0 : static_cast<int>(left);
+    const int ms = static_cast<int>(std::clamp<long long>(left, 0, std::numeric_limits<int>::max()));
     return cap < 0 ? ms : std::min(ms, cap);
 }
 
@@ -306,7 +312,7 @@ LMProcessResult LMProcess::run(const std::vector<std::string>& argv, const LMPro
     size_t written = 0;
 
     const bool hasLimit = options.timeout.count() > 0;
-    auto deadline = start + options.timeout;
+    auto deadline = deadlineAfter(start, options.timeout);
     bool termSent = false;
     bool killSent = false;
     int exitCode = -2;

@@ -19,6 +19,11 @@ using windows::narrow;
 using windows::widen;
 using Clock = std::chrono::steady_clock;
 
+[[nodiscard]] Clock::time_point deadlineAfter(Clock::time_point start, std::chrono::milliseconds timeout) noexcept {
+    const auto longest = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::time_point::max() - start);
+    return start + std::min(timeout, longest);
+}
+
 struct Pipe {
     Handle parent{};
     Handle child{};
@@ -394,7 +399,7 @@ LMProcessResult LMProcess::run(const std::vector<std::string>& argv, const LMPro
         if (inPipe.parent) in.emplace(std::move(inPipe.parent), options.input);
 
         const bool hasLimit = options.timeout.count() > 0;
-        const auto deadline = start + options.timeout;
+        const auto deadline = deadlineAfter(start, options.timeout);
         while (true) {
             HANDLE handles[4] = {child.process.get()};
             DWORD count = 1;

@@ -140,6 +140,8 @@ void timeoutKills() {
 
     auto fast = LMProcess::run({"true"}, {.timeout = std::chrono::milliseconds(2000)});
     expect(fast.ok() && !fast.timedOut, "timeout not triggered for fast child");
+    auto endless = LMProcess::run({"sleep", "0.05"}, {.timeout = std::chrono::milliseconds::max()});
+    expect(endless.ok() && !endless.timedOut, "longest timeout does not overflow");
 }
 
 bool gone(pid_t pid) {
