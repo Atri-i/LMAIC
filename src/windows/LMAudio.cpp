@@ -454,7 +454,7 @@ struct LMAudioPlayer::Impl {
             UINT32 padding = 0;
             if (const HRESULT code = mStream.client->GetCurrentPadding(&padding); FAILED(code)) return failed("playback failed", code);
             if (padding > 0) return pause(5);
-            if (::WaitForSingleObject(mWake.get(), 10) == WAIT_OBJECT_0) return wake();
+            if (::WaitForSingleObject(mWake.get(), 10) == WAIT_OBJECT_0) return;
             haltStream();
         }
         {
