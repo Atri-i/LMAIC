@@ -30,7 +30,7 @@ A Windows program built with the MinGW toolchain file needs only system DLLs. Th
 | | Linux | Windows |
 |---|---|---|
 | `LMFile::writeAtomic`, permissions | The new file keeps the permissions of the old one | The new file gets the permissions of the folder |
-| Login and password inside a URL | Handled by libcurl | `LMHttpError`, use the `Authorization` header |
+| Login and password inside a URL | Sent as `Authorization` to that server | `LMHttpError`, use the `Authorization` header |
 | Proxy | Environment variables of libcurl, such as `https_proxy` | Windows settings |
 | Certificates | Those of the libcurl installation | Those of Windows |
 | Error texts | From libcurl | From Windows, in the language of the system |
@@ -54,7 +54,6 @@ A Windows program built with the MinGW toolchain file needs only system DLLs. Th
 ### Hotkeys
 
 - Linux needs X11. Keys pressed in native Wayland windows are not seen.
-- On Linux an exception that leaves a handler ends the program, on Windows it is logged.
 - On Windows the release of a key is noticed within about 10 ms. `mod3` and `mod5` do not exist there, and the list of keys is shorter.
 
 ### Speech
@@ -64,7 +63,6 @@ A Windows program built with the MinGW toolchain file needs only system DLLs. Th
 ### Desktop
 
 - The `window…` functions and `restoreWindow` need the bspwm window manager on Linux and work with any window on Windows.
-- Window ids have two spellings on Linux and one on Windows.
 - Windows does not let input into programs that run as administrator.
 
 Details are on the pages [LMAsync](LMAsync.md), [LMProcess](LMProcess.md), [LMAudio](LMAudio.md), [LMHotkey](LMHotkey.md), [LMSpeech](LMSpeech.md) and [LMDesktop](LMDesktop.md).
