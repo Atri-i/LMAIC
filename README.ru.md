@@ -99,11 +99,11 @@ cmake --build build
 | [LMAsync](docs/ru/LMAsync.md) | цикл событий, future, корутины, таймеры, пул потоков, сигналы | `Async` | ничего |
 | [LMProcess](docs/ru/LMProcess.md) | запуск программ без оболочки | `Process` | ничего |
 | [LMAudio](docs/ru/LMAudio.md) | микрофон, воспроизведение, WAV | `Audio` | Linux: libpulse |
-| [LMHotkey](docs/ru/LMHotkey.md) | глобальные горячие клавиши: нажатие и отпускание | `Hotkey` | Linux: libX11 |
+| [LMHotkey](docs/ru/LMHotkey.md) | глобальные горячие клавиши: нажатие и отпускание | `Hotkey` | Linux: libX11; для KDE и GNOME в Wayland ещё libsystemd |
 | [LMSpeech](docs/ru/LMSpeech.md) | распознавание речи через библиотеку Vosk | `Speech` | библиотека Vosk и модель при запуске |
-| [LMDesktop](docs/ru/LMDesktop.md) | окна, клавиши, прокрутка, ввод текста | `Desktop` | Linux: утилиты X11 и bspwm при запуске |
+| [LMDesktop](docs/ru/LMDesktop.md) | окна, клавиши, прокрутка, ввод текста | `Desktop` | Linux: утилиты для X11 или Wayland при запуске |
 
-`Desktop` сам включает `Process`. Если на Linux не нашлась библиотека для `Audio` или `Hotkey`, CMake сообщит об этом
+`Desktop` сам включает `Process`, а на Linux `Desktop` и `Hotkey` включают ещё и `Json`. Если на Linux не нашлась библиотека для `Audio` или `Hotkey`, CMake сообщит об этом
 и пропустит модуль, а всё остальное соберётся.
 
 LMUI, модуль интерфейса без браузера, ещё в разработке и появится позже.
@@ -116,7 +116,7 @@ LMUI, модуль интерфейса без браузера, ещё в ра�
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev
+    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev libsystemd-dev
 ```
 
 Обязательна только libcurl. libwebp добавляет картинки WebP, libpulse — модуль `Audio`, libx11 — модуль `Hotkey`;
@@ -138,6 +138,7 @@ ctest --test-dir build --output-on-failure
 
 - **Linux:** собирается и проходит тесты с GCC 14 и Clang 22.
 - **Windows:** собирается и проходит тесты на Windows Server в GitHub, компилятор GCC из MSYS2. Собрать с Linux через MinGW-w64 тоже можно.
+- **X11 и Wayland:** горячие клавиши и управление окнами работают и там и там. Возможности зависят от рабочего стола Wayland: [LMHotkey](docs/ru/LMHotkey.md#wayland), [LMDesktop](docs/ru/LMDesktop.md).
 - **Visual Studio:** ещё не пробовали.
 - **CI:** [автопроверка](.github/workflows/ci.yml) собирает проект и запускает тесты на Ubuntu и на Windows (MSYS2 UCRT64)
   после каждого изменения; текущее состояние показывает значок вверху страницы.

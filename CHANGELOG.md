@@ -11,6 +11,13 @@
 - `LMImage::resized` no longer reads outside the picture when a side is longer than 16 million pixels.
 - `LMImage` throws `std::length_error` for a size that does not fit into memory addresses; before, `setPixel` could write to a wrong address.
 
+**X11, Wayland and Windows**
+- `LMHotkey` works on Wayland: in sway directly, in KDE and GNOME 48 through the GlobalShortcuts portal. New: `backend()` and `lmaic::hotkey::setAppId()`.
+- `LMDesktop` works on Wayland: fully in sway, also in Hyprland and partly in KDE (these two were not tried on a real desktop yet). In GNOME and other desktops only keys, scrolling and text.
+- The window functions of `LMDesktop` work on X11 with any window manager, not only bspwm.
+- In bspwm `windowMaximize`, `windowFloat` and `restoreWindow` no longer fail when there is nothing to change.
+- LMAIC builds with the MinGW-w64 of Ubuntu 24.04 again.
+
 ## 0.2.1 (2026-12-26)
 
 This version fixes the bugs that were found in 0.2.0. Please update: some of them could crash a program.

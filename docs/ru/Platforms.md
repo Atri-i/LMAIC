@@ -17,9 +17,9 @@ LMAIC работает на Linux и Windows. Заголовки одинако�
 | Цикл событий | `poll`, `eventfd` | События, таймер высокой точности, `WSAPoll` для сокетов |
 | Процессы | `posix_spawnp`, `pidfd` | `CreateProcessW`, задания (job) |
 | Звук | PulseAudio или PipeWire (`pipewire-pulse`) | WASAPI |
-| Горячие клавиши | X11 | `RegisterHotKey` |
+| Горячие клавиши | X11, sway, портал GlobalShortcuts | `RegisterHotKey` |
 | Речь | `libvosk.so` | `libvosk.dll` |
-| Управление рабочим столом | `xdotool`, `xprop`, `xclip`, `bspc` | Win32 |
+| Управление рабочим столом | Внешние программы для X11 и Wayland | Win32 |
 
 Программе для Windows, собранной с файлом настроек MinGW, нужны только системные DLL. Код рассчитан на Windows 10 версии 1809 и новее.
 
@@ -53,7 +53,7 @@ LMAIC работает на Linux и Windows. Заголовки одинако�
 
 ### Горячие клавиши
 
-- На Linux нужен X11. Нажатия в родных окнах Wayland не видны.
+- В Wayland горячие клавиши зависят от рабочего стола: они работают в sway и через портал KDE и GNOME 48. В остальных реагируют только окна программ X11. Подробнее: [LMHotkey](LMHotkey.md#wayland).
 - На Windows отпускание замечается примерно за 10 мс. `mod3` и `mod5` там нет, и список клавиш короче.
 
 ### Речь
@@ -62,7 +62,7 @@ LMAIC работает на Linux и Windows. Заголовки одинако�
 
 ### Рабочий стол
 
-- Функциям `window…` и `restoreWindow` на Linux нужен оконный менеджер bspwm, на Windows они работают с любыми окнами.
+- В X11 и Windows функции `window…` и `restoreWindow` работают с любыми окнами. В Wayland это зависит от рабочего стола, а GNOME этого совсем не позволяет. Подробнее: [LMDesktop](LMDesktop.md).
 - Windows не пропускает ввод в программы, запущенные от имени администратора.
 
 Подробности — на страницах [LMAsync](LMAsync.md), [LMProcess](LMProcess.md), [LMAudio](LMAudio.md), [LMHotkey](LMHotkey.md), [LMSpeech](LMSpeech.md) и [LMDesktop](LMDesktop.md).
@@ -83,7 +83,7 @@ LMAIC работает на Linux и Windows. Заголовки одинако�
 
 - распознавание речи с настоящей моделью, если вы не дадите Vosk и модель сами;
 - `LMDesktop` с настоящими окнами и браузерами: на Linux вместо внешних программ в тесте подставные, на Windows проверяются в основном неверные аргументы;
-- горячие клавиши в сеансе Wayland;
+- горячие клавиши и окна в настоящих сеансах KDE, GNOME и Hyprland;
 - воспроизведение и запись звука на настоящей Windows: на сервере GitHub звуковой карты, скорее всего, нет.
 
 Автопроверка `.github/workflows/ci.yml` собирает и тестирует LMAIC на Ubuntu с GCC и Clang и на Windows с MSYS2 UCRT64. Она запускается после каждого изменения; текущее состояние показывает значок на [главной странице](../../README.ru.md).

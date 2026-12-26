@@ -98,11 +98,11 @@ by default and the LMAIC tests are not built. The program above needs only `Json
 | [LMAsync](docs/en/LMAsync.md) | event loop, futures, coroutines, timers, thread pool, signals | `Async` | none |
 | [LMProcess](docs/en/LMProcess.md) | runs programs without a shell | `Process` | none |
 | [LMAudio](docs/en/LMAudio.md) | microphone, playback, WAV | `Audio` | Linux: libpulse |
-| [LMHotkey](docs/en/LMHotkey.md) | global hotkeys with press and release | `Hotkey` | Linux: libX11 |
+| [LMHotkey](docs/en/LMHotkey.md) | global hotkeys with press and release | `Hotkey` | Linux: libX11; for KDE and GNOME on Wayland also libsystemd |
 | [LMSpeech](docs/en/LMSpeech.md) | speech recognition through the Vosk library | `Speech` | Vosk library and a model, at run time |
-| [LMDesktop](docs/en/LMDesktop.md) | windows, keys, scrolling, typing text | `Desktop` | Linux: X11 tools and bspwm, at run time |
+| [LMDesktop](docs/en/LMDesktop.md) | windows, keys, scrolling, typing text | `Desktop` | Linux: tools for X11 or Wayland, at run time |
 
-`Desktop` switches on `Process` by itself. On Linux, `Audio` and `Hotkey` are skipped with a CMake message
+`Desktop` switches on `Process` by itself, and on Linux `Desktop` and `Hotkey` switch on `Json`. On Linux, `Audio` and `Hotkey` are skipped with a CMake message
 if their library is not found; the rest still builds.
 
 LMUI, a browser-free UI module, is in development and will come later.
@@ -115,7 +115,7 @@ Packages for Debian and Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev
+    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev libsystemd-dev
 ```
 
 Only libcurl is required. libwebp adds WebP pictures, libpulse adds `Audio`, libx11 adds `Hotkey`;
@@ -137,6 +137,7 @@ Windows builds and all options: [Building](docs/en/Building.md).
 
 - **Linux:** built and tested with GCC 14 and Clang 22.
 - **Windows:** built and tested on Windows Server by GitHub with GCC from MSYS2. Cross-building from Linux with MinGW-w64 works too.
+- **X11 and Wayland:** hotkeys and window control work on both. What a Wayland desktop allows differs: [LMHotkey](docs/en/LMHotkey.md#wayland), [LMDesktop](docs/en/LMDesktop.md).
 - **Visual Studio:** not tried yet.
 - **CI:** the [workflow](.github/workflows/ci.yml) builds and tests on Ubuntu and on Windows (MSYS2 UCRT64)
   after every change; the badge above shows the current state.

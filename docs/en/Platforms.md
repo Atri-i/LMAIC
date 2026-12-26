@@ -17,9 +17,9 @@ Text in the API is UTF-8 on both systems. To turn a path into text and back, use
 | Event loop | `poll`, `eventfd` | Events, high-resolution timer, `WSAPoll` for sockets |
 | Processes | `posix_spawnp`, `pidfd` | `CreateProcessW`, job objects |
 | Sound | PulseAudio or PipeWire (`pipewire-pulse`) | WASAPI |
-| Hotkeys | X11 | `RegisterHotKey` |
+| Hotkeys | X11, sway, GlobalShortcuts portal | `RegisterHotKey` |
 | Speech | `libvosk.so` | `libvosk.dll` |
-| Desktop control | `xdotool`, `xprop`, `xclip`, `bspc` | Win32 |
+| Desktop control | External programs for X11 and Wayland | Win32 |
 
 A Windows program built with the MinGW toolchain file needs only system DLLs. The code is written for Windows 10 version 1809 and newer.
 
@@ -53,7 +53,7 @@ A Windows program built with the MinGW toolchain file needs only system DLLs. Th
 
 ### Hotkeys
 
-- Linux needs X11. Keys pressed in native Wayland windows are not seen.
+- On Wayland hotkeys depend on the desktop: they work in sway and through the portal of KDE and GNOME 48. Elsewhere only windows of X11 programs react. Details: [LMHotkey](LMHotkey.md#wayland).
 - On Windows the release of a key is noticed within about 10 ms. `mod3` and `mod5` do not exist there, and the list of keys is shorter.
 
 ### Speech
@@ -62,7 +62,7 @@ A Windows program built with the MinGW toolchain file needs only system DLLs. Th
 
 ### Desktop
 
-- The `window…` functions and `restoreWindow` need the bspwm window manager on Linux and work with any window on Windows.
+- On X11 and Windows the `window…` functions and `restoreWindow` work with any window. On Wayland it depends on the desktop, and GNOME does not allow it at all. Details: [LMDesktop](LMDesktop.md#enable).
 - Windows does not let input into programs that run as administrator.
 
 Details are on the pages [LMAsync](LMAsync.md), [LMProcess](LMProcess.md), [LMAudio](LMAudio.md), [LMHotkey](LMHotkey.md), [LMSpeech](LMSpeech.md) and [LMDesktop](LMDesktop.md).
@@ -83,7 +83,7 @@ Also not covered by the tests:
 
 - speech recognition with a real model, unless you provide Vosk and a model yourself;
 - `LMDesktop` with real windows and browsers: on Linux the test uses stand-ins for the external programs, on Windows it checks mostly wrong arguments;
-- hotkeys in a Wayland session;
+- hotkeys and windows in real KDE, GNOME and Hyprland sessions;
 - playing and recording sound on real Windows: the GitHub server most likely has no sound card.
 
 A CI workflow, `.github/workflows/ci.yml`, builds and tests LMAIC on Ubuntu with GCC and Clang and on Windows with MSYS2 UCRT64. It runs after every change; the badge on the [main page](../../README.md) shows the current state.

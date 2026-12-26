@@ -62,7 +62,7 @@ There are no install rules, so `find_package(LMAIC)` is not available.
 | `LMAIC_BUILD_TESTS` | `ON` on its own, `OFF` in a subproject | Build the test programs |
 | `CMAKE_BUILD_TYPE` | CMake's own, empty | Use `Release` for normal work |
 
-On the command line the list needs quotes: `-DLMAIC_MODULES="Json;Async"`. An unknown name stops the configuration with `Unknown LMAIC module`. `Desktop` adds `Process` by itself.
+On the command line the list needs quotes: `-DLMAIC_MODULES="Json;Async"`. An unknown name stops the configuration with `Unknown LMAIC module`. `Desktop` adds `Process` by itself, and on Linux `Desktop` and `Hotkey` add `Json`.
 
 All headers are always in the include path, also those of modules you did not enable. If you use such a module, the program does not link: `undefined reference to …`. Then add the module to `LMAIC_MODULES`.
 
@@ -75,9 +75,9 @@ All headers are always in the include path, also those of modules you did not en
 | `Json`, `Async` | — | — |
 | `Process` | glibc 2.34 or newer | — |
 | `Audio` | `pkg-config`, libpulse, libpulse-simple | — |
-| `Hotkey` | libX11 | — |
+| `Hotkey` | libX11; libsystemd, optional, for KDE and GNOME on Wayland | — |
 | `Speech` | Nothing to build, Vosk to run | Nothing to build, Vosk to run |
-| `Desktop` | Nothing to build, `xdotool`, `xprop`, `xclip` and `bspc` to run | — |
+| `Desktop` | Nothing to build, other programs to run, see [LMDesktop](LMDesktop.md) | — |
 
 If the libraries for `Audio` or `Hotkey` are missing on Linux, CMake prints a message, skips the module and goes on. In your code check for the module with a macro:
 
@@ -95,7 +95,7 @@ Packages on Debian and Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev
+    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev libsystemd-dev
 ```
 
 `libxtst-dev` and `libxi-dev` are used only by the hotkey tests.

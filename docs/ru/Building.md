@@ -62,7 +62,7 @@ FetchContent_MakeAvailable(LMAIC)
 | `LMAIC_BUILD_TESTS` | `ON` сам по себе, `OFF` внутри чужого проекта | Собирать тесты |
 | `CMAKE_BUILD_TYPE` | Как в CMake, пусто | Для обычной работы берите `Release` |
 
-В командной строке список нужно взять в кавычки: `-DLMAIC_MODULES="Json;Async"`. Неизвестное имя останавливает настройку с ошибкой `Unknown LMAIC module`. `Desktop` сам добавляет `Process`.
+В командной строке список нужно взять в кавычки: `-DLMAIC_MODULES="Json;Async"`. Неизвестное имя останавливает настройку с ошибкой `Unknown LMAIC module`. `Desktop` сам добавляет `Process`. На Linux `Desktop` и `Hotkey` включают ещё и `Json`.
 
 Заголовки доступны всегда, даже от модулей, которые вы не включили. Если использовать такой модуль, программа не скомпонуется: `undefined reference to …`. Тогда добавьте модуль в `LMAIC_MODULES`.
 
@@ -75,9 +75,9 @@ FetchContent_MakeAvailable(LMAIC)
 | `Json`, `Async` | — | — |
 | `Process` | glibc 2.34 или новее | — |
 | `Audio` | `pkg-config`, libpulse, libpulse-simple | — |
-| `Hotkey` | libX11 | — |
+| `Hotkey` | libX11; libsystemd, по желанию, для KDE и GNOME в Wayland | — |
 | `Speech` | Для сборки ничего, для работы Vosk | Для сборки ничего, для работы Vosk |
-| `Desktop` | Для сборки ничего, для работы `xdotool`, `xprop`, `xclip` и `bspc` | — |
+| `Desktop` | Для сборки ничего, для работы внешние программы, см. [LMDesktop](LMDesktop.md) | — |
 
 Если на Linux нет библиотек для `Audio` или `Hotkey`, CMake напишет об этом, пропустит модуль и продолжит. В коде наличие модуля проверяется макросом:
 
@@ -95,7 +95,7 @@ FetchContent_MakeAvailable(LMAIC)
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev
+    libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev libsystemd-dev
 ```
 
 `libxtst-dev` и `libxi-dev` нужны только тестам горячих клавиш.
