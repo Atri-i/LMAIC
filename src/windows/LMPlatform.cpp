@@ -92,12 +92,23 @@ SystemInfo systemInfo() {
     return info;
 }
 
+// The headers of older MinGW-w64 do not declare these two functions, and Windows before 1607 does not have them.
+template <typename Function>
+Function* kernelFunction(const char* name) noexcept {
+    const HMODULE kernel = ::GetModuleHandleW(L"kernel32.dll");
+    return kernel ? reinterpret_cast<Function*>(reinterpret_cast<void*>(::GetProcAddress(kernel, name))) : nullptr;
+}
+
+using GetDescription = HRESULT WINAPI(HANDLE, PWSTR*);
+using SetDescription = HRESULT WINAPI(HANDLE, PCWSTR);
+
 int threadId() noexcept { return static_cast<int>(::GetCurrentThreadId()); }
 
 std::string threadName() {
     PWSTR description = nullptr;
     std::string name;
-    if (SUCCEEDED(::GetThreadDescription(::GetCurrentThread(), &description)) && description) {
+    static auto* const getDescription = kernelFunction<GetDescription>("GetThreadDescription");
+    if (getDescription && SUCCEEDED(getDescription(::GetCurrentThread(), &description)) && description) {
         name = windows::narrow(description);
         ::LocalFree(description);
     }
@@ -108,7 +119,8 @@ std::string threadName() {
 
 void setThreadName(const std::string& name) noexcept {
     try {
-        ::SetThreadDescription(::GetCurrentThread(), windows::widen(name).c_str());
+        static auto* const setDescription = kernelFunction<SetDescription>("SetThreadDescription");
+        if (setDescription) setDescription(::GetCurrentThread(), windows::widen(name).c_str());
     } catch (...) {
     }
 }
