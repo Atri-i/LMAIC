@@ -134,8 +134,11 @@ private:
             result.push_back(*entry);
         }
     }
-    for (const auto& add : extra) {
-        result.push_back(const_cast<char*>(add.c_str()));
+    for (auto add = extra.begin(); add != extra.end(); ++add) {
+        const bool repeated = std::any_of(add + 1, extra.end(), [&](const auto& later) { return envKey(later) == envKey(*add); });
+        if (!repeated) {
+            result.push_back(const_cast<char*>(add->c_str()));
+        }
     }
     result.push_back(nullptr);
     return result;
@@ -349,9 +352,10 @@ LMProcessResult LMProcess::run(const std::vector<std::string>& argv, const LMPro
         const int waitMs = pollWait(deadline, limitActive, cap);
         const int ready = ::poll(fds, count, waitMs);
         if (ready < 0 && errno != EINTR) {
+            const int code = errno;
             ::kill(-pid, SIGKILL);
             reap(pid, true);
-            throw LMProcessError("poll failed: " + errnoText(errno));
+            throw LMProcessError("poll failed: " + errnoText(code));
         }
 
         if (ready > 0) {

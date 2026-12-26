@@ -82,7 +82,7 @@ std::filesystem::path executablePath() {
     return error ? std::filesystem::path{} : path;
 }
 
-std::FILE* openLogFile(const std::filesystem::path& path) noexcept { return std::fopen(path.c_str(), "w"); }
+std::FILE* openLogFile(const std::filesystem::path& path) noexcept { return std::fopen(path.c_str(), "we"); }
 
 void writeStdout(std::string_view text) noexcept {
     std::fwrite(text.data(), 1, text.size(), stdout);

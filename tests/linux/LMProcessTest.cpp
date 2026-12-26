@@ -111,6 +111,8 @@ void envAndWorkdir() {
     expect(env.out == "кот:" + std::string(home ? home : "") + "\n", "extra env on top of current");
     auto overridden = LMProcess::run({"sh", "-c", "echo \"$HOME\""}, {.env = {"HOME=/nowhere"}});
     expect(overridden.out == "/nowhere\n", "extra env overrides existing key");
+    auto repeated = LMProcess::run({"env"}, {.env = {"LMAIC_A=1", "LMAIC_B=x", "LMAIC_A=2"}});
+    expect(repeated.out.find("LMAIC_A=1\n") == std::string::npos && repeated.out.find("LMAIC_A=2\n") != std::string::npos, "the last of equal names wins");
     auto dir = LMProcess::run({"pwd"}, {.workdir = "/tmp"});
     expect(dir.out == "/tmp\n", "workdir applied");
     bool threw = false;
