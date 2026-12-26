@@ -84,7 +84,7 @@ loop.run();
 | `drain()` | One step without waiting |
 | `stop()` | Ask `run()` to return after the current step |
 | `handle()` | `std::shared_ptr<LMLoopHandle>`; its `post()` is safe after the loop is gone and then returns `false` |
-| `setMaxWait(ms)` | Upper limit for one sleep |
+| `setMaxWait(ms)` | Upper limit for one sleep. A negative value means no limit, which is the default |
 | `isLoopThread()`, `running()` | State |
 | `iterations()`, `taskErrors()`, `lastNotifier()` | Counters and the id of the thread that woke the loop last |
 
@@ -96,8 +96,10 @@ loop.run();
 - `run()` sleeps without a time limit when there is nothing to do. `post()` and `stop()` from another thread wake it.
 - `runUntil()` checks the predicate after every step, and at least about every 100 ms when idle. If another thread changes the condition, `post()` something to make the loop notice at once.
 - `runFor()` does not react to `stop()`. The request is kept, and the next `run()` returns immediately. The same happens if you call `stop()` before `run()`.
-- `setMaxWait()` turns a negative value into zero, and zero means that the loop never sleeps and uses a whole CPU core. The default, no limit, cannot be restored on the same loop.
+- `setMaxWait(0ms)` means that the loop never sleeps and uses a whole CPU core.
 - `every()` does not catch up. If the loop was busy and several ticks were missed, you get one call.
+- You may run the loop from inside a task, a timer or a watch, for example with `LMRunUntilReady()`. Such a nested wait first runs the tasks that were already queued, in their order, and then new ones, timers and watches. The outer task goes on only when everything started inside it has returned, so prefer `co_await` where you can.
+- A repeating timer is never entered again while its own callback is still running, not even from a nested wait. A watch and a hook can be: read the data before you start a nested wait.
 - A cancelled timer never fires, but the objects captured by its task are released only when its time comes.
 - `watch()` reports a state, not a change: the callback is called again and again until you read the data. Cancel the watch before you close the descriptor.
 - Tasks that are still in the queue when the loop is destroyed are dropped.
@@ -193,7 +195,7 @@ int main() {
 | `LMRunInPool(f)`, `LMRunInPool(pool, f)` | Run `f` on a pool thread and get an `LMFuture` of its result. The function object must be copyable |
 | `LMThreadPool(count, name)` | Your own pool. The destructor finishes all queued tasks first |
 | `LMThreadPool::global()` | The shared pool, 2 to 8 threads depending on the CPU |
-| `LMAsyncScope` | `scope << future` keeps the task alive and logs its error, except `LMCancelled` and `LMInterrupted`. `empty()`, `size()`, `waitAll(loop)` |
+| `LMAsyncScope` | `scope << future` keeps the task alive until it ends and logs its error, except `LMCancelled` and `LMInterrupted`. Finished tasks are freed along the way. `empty()`, `size()`, `waitAll(loop)` |
 | `LMRunUntilReady(loop, future)` | Run the loop until the future is ready and return its value or throw its error. Meant for `main` and tests, inside a coroutine use `co_await` |
 
 `LMAsyncScope` does not wait in its destructor: unfinished tasks in it are interrupted. Call `waitAll()` when you need them to finish.

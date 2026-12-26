@@ -4,6 +4,7 @@
 #include <LMAIC/LMLogger.h>
 
 #include <algorithm>
+#include <iterator>
 
 #include "LMPlatform.h"
 
@@ -126,7 +127,10 @@ void LMAsyncScope::report(const std::exception_ptr& error) noexcept {
 }
 
 void LMAsyncScope::prune() {
-    std::erase_if(mEntries, [](const Entry& e) { return e.ready(); });
+    const auto finished = std::partition(mEntries.begin(), mEntries.end(), [](const Entry& e) { return !e.ready(); });
+    const std::vector<Entry> released(std::make_move_iterator(finished), std::make_move_iterator(mEntries.end()));
+    mEntries.erase(finished, mEntries.end());
+    mPruneAt = std::max<std::size_t>(16, mEntries.size() * 2);
 }
 
 bool LMAsyncScope::empty() {

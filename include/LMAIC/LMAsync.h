@@ -96,6 +96,7 @@ public:
             report(future.state()->error);
             return *this;
         }
+        if (mEntries.size() >= mPruneAt) prune();
         auto* raw = future.state().get();
         future.onReady([raw] { report(raw->error); });
         mEntries.push_back({ future.state(), [raw] { return raw->isReady(); } });
@@ -116,6 +117,7 @@ private:
     };
     void prune();
     std::vector<Entry> mEntries;
+    std::size_t mPruneAt = 16;
 };
 
 template <typename T>

@@ -2,6 +2,7 @@
 #include <LMAIC/LMAsync.h>
 #include <LMAIC/LMFuture.h>
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -231,6 +232,64 @@ void scopeLogsAndWaits() {
     expect(done == 10 && scope.empty(), "scope waited for all");
 }
 
+void scopeFreesFinishedTasks() {
+    struct Payload {
+        explicit Payload(int& counter) : live(&counter) { ++*live; }
+        Payload(const Payload& other) : live(other.live) { ++*live; }
+        Payload& operator=(const Payload&) = delete;
+        ~Payload() { --*live; }
+        int* live;
+    };
+    LMEventLoop loop;
+    int live = 0;
+    int most = 0;
+    {
+        LMAsyncScope scope;
+        LMFuture<Payload> pending;
+        scope << pending;
+        for (int i = 0; i < 1000; ++i) {
+            LMFuture<Payload> future;
+            scope << future;
+            future.supplyValue(Payload(live));
+            most = std::max(most, live);
+        }
+        expect(most <= 20, "finished tasks do not pile up: " + std::to_string(most));
+        expect(scope.size() == 1, "unfinished task stays");
+        pending.supplyValue(Payload(live));
+        scope.waitAll(loop);
+        expect(live == 1, "waitAll frees the rest");
+    }
+    expect(live == 0, "nothing kept after the scope");
+}
+
+void waitInsideTask() {
+    LMEventLoop loop;
+    int value = 0;
+    bool finished = false;
+    const auto step = [](int number) -> LMFuture<int> {
+        co_await LMSleep(1ms);
+        co_return number;
+    };
+    auto outer = [&]() -> LMFuture<> {
+        co_await LMSleep(1ms);
+        value = LMRunUntilReady(step(7));
+        LMAsyncScope scope;
+        scope << step(8);
+        scope.waitAll();
+        finished = true;
+    };
+    LMFuture<int> gate;
+    loop.post([&] {
+        const auto limit = LMEventLoop::Clock::now() + 1s;
+        loop.runUntil([&] { return gate.isReady() || LMEventLoop::Clock::now() > limit; });
+        expect(gate.isReady(), "wait inside a task sees the next task");
+    });
+    loop.post([&] { gate.supplyValue(1); });
+    const auto task = outer();
+    LMRunUntilReady(loop, task);
+    expect(finished && value == 7, "waiting inside a coroutine");
+}
+
 void poolPropagatesExceptions() {
     LMEventLoop loop;
     auto f = LMRunInPool([]() -> int { throw std::logic_error("pool"); });
@@ -318,6 +377,8 @@ int main() {
     droppedFutureInterruptsCoroutine();
     notReadyValueThrows();
     scopeLogsAndWaits();
+    scopeFreesFinishedTasks();
+    waitInsideTask();
     poolPropagatesExceptions();
     ownPool();
 #if defined(__has_feature)
