@@ -5,7 +5,10 @@
 
 #include <charconv>
 #include <concepts>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <valarray>
 #include <map>
 #include <optional>
@@ -65,7 +68,19 @@ struct LMJsonConv<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T
     static LMJson toJson(T v) { return LMJson(v); }
     static void fromJson(const LMJson& j, T& out) {
         if (!j.isNumber()) throw LMJsonError("expected number");
-        out = j.isInteger() ? static_cast<T>(j.asInt()) : static_cast<T>(j.asNumber());
+        if (j.isInteger()) {
+            const int64_t value = j.asInt();
+            if (static_cast<int64_t>(static_cast<T>(value)) != value || (std::is_unsigned_v<T> && value < 0)) {
+                throw LMJsonError("number out of range");
+            }
+            out = static_cast<T>(value);
+        } else {
+            constexpr double lowest = static_cast<double>(std::numeric_limits<T>::min());
+            constexpr double end = static_cast<double>(std::numeric_limits<T>::max() / 2 + 1) * 2;
+            const double value = std::trunc(j.asNumber());
+            if (!(value >= lowest && value < end)) throw LMJsonError("number out of range");
+            out = static_cast<T>(value);
+        }
     }
 };
 
@@ -74,13 +89,15 @@ struct LMJsonConv<float> {
     static LMJson toJson(float v) {
         char buffer[32];
         const auto [end, ec] = std::to_chars(buffer, buffer + sizeof(buffer), v);
-        if (ec != std::errc{}) return static_cast<double>(v);
-        *end = '\0';
-        return std::strtod(buffer, nullptr);
+        double value = v;
+        if (ec == std::errc{}) std::from_chars(buffer, end, value);
+        return value;
     }
     static void fromJson(const LMJson& j, float& out) {
         if (!j.isNumber()) throw LMJsonError("expected number");
-        out = static_cast<float>(j.asNumber());
+        const double value = j.asNumber();
+        if (std::isfinite(value) && std::abs(value) >= 0x1.ffffffp127) throw LMJsonError("number out of range");
+        out = static_cast<float>(value);
     }
 };
 

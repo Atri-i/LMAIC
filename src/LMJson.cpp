@@ -15,6 +15,40 @@ namespace {
 
 constexpr int kMaxDepth = 512;
 
+size_t utf8Sequence(std::string_view text) noexcept {
+    const auto lead = static_cast<unsigned char>(text.front());
+    size_t length = 0;
+    unsigned code = 0;
+    if (lead < 0x80) {
+        return 1;
+    }
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        length = 2;
+        code = lead & 0x1Fu;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        length = 3;
+        code = lead & 0x0Fu;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        length = 4;
+        code = lead & 0x07u;
+    }
+    if (length == 0 || text.size() < length) {
+        return 0;
+    }
+    for (size_t i = 1; i < length; ++i) {
+        const auto next = static_cast<unsigned char>(text[i]);
+        if ((next & 0xC0u) != 0x80u) {
+            return 0;
+        }
+        code = (code << 6) | (next & 0x3Fu);
+    }
+    if ((length == 3 && code < 0x800) || (length == 4 && (code < 0x10000 || code > 0x10FFFF)) ||
+        (code >= 0xD800 && code <= 0xDFFF)) {
+        return 0;
+    }
+    return length;
+}
+
 class Parser final {
 public:
     explicit Parser(std::string_view text) : mText(text) {
@@ -254,37 +288,11 @@ private:
     }
 
     void utf8(std::string& out) {
-        const size_t start = mPos;
-        const auto lead = static_cast<unsigned char>(mText[mPos]);
-        size_t length = 0;
-        unsigned code = 0;
-        if (lead >= 0xC2 && lead <= 0xDF) {
-            length = 2;
-            code = lead & 0x1Fu;
-        } else if (lead >= 0xE0 && lead <= 0xEF) {
-            length = 3;
-            code = lead & 0x0Fu;
-        } else if (lead >= 0xF0 && lead <= 0xF4) {
-            length = 4;
-            code = lead & 0x07u;
-        } else {
+        const size_t length = utf8Sequence(mText.substr(mPos));
+        if (length == 0) {
             fail("invalid UTF-8");
         }
-        if (mText.size() - mPos < length) {
-            fail("invalid UTF-8");
-        }
-        for (size_t i = 1; i < length; ++i) {
-            const auto next = static_cast<unsigned char>(mText[mPos + i]);
-            if ((next & 0xC0u) != 0x80u) {
-                fail("invalid UTF-8");
-            }
-            code = (code << 6) | (next & 0x3Fu);
-        }
-        if ((length == 3 && code < 0x800) || (length == 4 && (code < 0x10000 || code > 0x10FFFF)) ||
-            (code >= 0xD800 && code <= 0xDFFF)) {
-            fail("invalid UTF-8");
-        }
-        out.append(mText.substr(start, length));
+        out.append(mText.substr(mPos, length));
         mPos += length;
     }
 
@@ -375,8 +383,15 @@ private:
 void dumpString(std::string& out, std::string_view text) {
     static constexpr char kHex[] = "0123456789abcdef";
     out += '"';
-    for (const char ch : text) {
-        const auto c = static_cast<unsigned char>(ch);
+    for (size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c >= 0x80) {
+            const size_t length = utf8Sequence(text.substr(i));
+            out += length == 0 ? std::string_view("\xEF\xBF\xBD") : text.substr(i, length);
+            i += length == 0 ? 1 : length;
+            continue;
+        }
+        ++i;
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
@@ -391,7 +406,7 @@ void dumpString(std::string& out, std::string_view text) {
                     out += kHex[c >> 4];
                     out += kHex[c & 0xF];
                 } else {
-                    out += ch;
+                    out += static_cast<char>(c);
                 }
         }
     }

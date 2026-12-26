@@ -39,6 +39,12 @@ public:
     LMJson(Array value);
     LMJson(Object value);
     LMJson(const void*) = delete;
+    LMJson(const LMJson&) = default;
+    LMJson(LMJson&&) = default;
+    LMJson& operator=(LMJson other) noexcept {
+        mValue = std::move(other.mValue);
+        return *this;
+    }
 
     template <std::integral T>
         requires(!std::same_as<T, bool> && !std::same_as<T, int> && !std::same_as<T, int64_t>)

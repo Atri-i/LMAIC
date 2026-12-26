@@ -4,6 +4,10 @@
 #include "LMTestPlatform.h"
 
 #include <atomic>
+#include <limits>
+#include <system_error>
+#include <type_traits>
+#include <utility>
 #include <thread>
 #include <vector>
 #include <cmath>
@@ -150,6 +154,99 @@ void mutation() {
     expect(threw, "operator[] on number throws");
 }
 
+void assignmentFromInside() {
+    const std::string text = R"({"result":{"items":[[1,2],{"deep":"a string long enough to live on the heap"}],"n":5},"name":"another string long enough for the heap"})";
+    const LMJson source = LMJson::parse(text);
+    LMJson json = source;
+    json = json["result"];
+    expect(json == source["result"], "copy of a child object into its parent");
+    json = json["items"];
+    json = json[1];
+    json = json["deep"];
+    expect(json.asString() == "a string long enough to live on the heap", "copy of children down to a string");
+    json = source;
+    json = std::move(json["result"]);
+    json = std::move(json["items"]);
+    expect(json == source["result"]["items"], "move of a child into its parent");
+    json = json[size_t{0}];
+    expect(json.dump() == "[1,2]", "array from its own array");
+    json = std::move(json[1]);
+    expect(json.asInt() == 2, "number from its own array");
+    json = source;
+    auto& self = json;
+    json = self;
+    expect(json == source, "copy to itself");
+    json = std::move(self);
+    expect(json == source, "move to itself");
+    json = {};
+    expect(json.isNull(), "empty braces are null");
+
+    json = source;
+    json["result"] = json;
+    expect(json["result"] == source, "a value put into itself");
+    json = LMJson();
+    json["first"] = "a string long enough to live on the heap";
+    for (int i = 0; i < 40; ++i) {
+        const auto key = std::to_string(i);
+        json["copy" + key] = json["first"];
+        json["const" + key] = std::as_const(json)["copy" + key];
+    }
+    json["moved"] = std::move(json["copy0"]);
+    expect(json["const39"] == json["first"] && json["moved"] == json["first"], "a field from another field of the same object");
+    LMJson list;
+    list[0] = "a string long enough to live on the heap";
+    for (size_t i = 1; i < 40; ++i) list[i] = list[i - 1];
+    expect(list[39] == list[size_t{0}], "an element from another element");
+    for (int i = 0; i < 40; ++i) list.push(list[size_t{0}]);
+    expect(list.size() == 80 && list[79] == list[size_t{0}], "push of an own element");
+    list = LMJson::parse("[1]");
+    list.push(list);
+    list.push(std::move(list[1]));
+    expect(list.size() == 3 && list[2].dump() == "[1]", "push of itself");
+    static_assert(std::is_nothrow_move_constructible_v<LMJson> && std::is_nothrow_move_assignable_v<LMJson> && std::is_nothrow_swappable_v<LMJson>);
+}
+
+void dumpIsAlwaysValid() {
+    const std::string bad = "\xEF\xBF\xBD";
+    const auto check = [&](const std::string& input, const std::string& expected) {
+        const auto text = LMJson(input).dump();
+        const auto back = LMJson::tryParse(text);
+        expect(back && back->asString() == expected, "invalid utf-8 is replaced: " + text);
+    };
+    check("a\xFFz", "a" + bad + "z");
+    check("\x80", bad);
+    check("\xD0", bad);
+    check("\xD0q", bad + "q");
+    check("\xC0\xAF", bad + bad);
+    check("\xE0\x80\xAF", bad + bad + bad);
+    check("\xED\xA0\x80", bad + bad + bad);
+    check("\xF4\x90\x80\x80", bad + bad + bad + bad);
+    check("\xF5\x80\x80\x80", bad + bad + bad + bad);
+    check("\xF0\x9F\x98", bad + bad + bad);
+    check("\xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF \xED\x9F\xBF \xEE\x80\x80", "\xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF \xED\x9F\xBF \xEE\x80\x80");
+    LMJson json;
+    json["key\xFF"] = 1;
+    expect(LMJson::tryParse(json.dump(2)).has_value(), "invalid utf-8 in a key");
+    int disagreements = 0;
+    for (int first = 0; first < 256; ++first) {
+        for (int second = 0; second < 256; ++second) {
+            const std::string pair{static_cast<char>(first), static_cast<char>(second)};
+            const auto back = LMJson::tryParse(LMJson(pair).dump());
+            const auto raw = LMJson::tryParse('"' + pair + '"');
+            if (!back || (raw && first >= 0x80 && !(*raw == *back))) ++disagreements;
+        }
+    }
+    expect(disagreements == 0, "dump and parse agree on every pair of bytes");
+    for (const double number : {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+                                std::numeric_limits<double>::quiet_NaN()}) {
+        expect(LMJson(LMJson::Array{number}).dump() == "[null]", "non-finite number is null");
+    }
+    for (const double number : {std::numeric_limits<double>::max(), std::numeric_limits<double>::denorm_min(), -0.0, 1e21, 9223372036854775808.0}) {
+        const auto back = LMJson::tryParse(LMJson(number).dump());
+        expect(back && back->asNumber() == number, "extreme number round trip");
+    }
+}
+
 void missingAccess() {
     const LMJson json = LMJson::parse(R"({"a":{"b":[10,20]}})");
     expect(json["a"]["b"][1].asInt() == 20, "nested access");
@@ -202,6 +299,24 @@ void files() {
     expect(message.find("bad.json") != std::string::npos && message.find("line 1") != std::string::npos,
            "load error names file and position");
     expect(!json.save(dir / "no-such-dir" / "x.json"), "save to missing dir fails");
+    const LMJson broken("\xD0");
+    expect(broken.save(dir / "utf8.json") && LMJson::load(dir / "utf8.json").asString() == "\xEF\xBF\xBD", "saved broken utf-8 can be loaded");
+    std::error_code linkError;
+    std::filesystem::create_symlink("link-target.json", dir / "link.json", linkError);
+    if (!linkError) {
+        expect(json.save(dir / "link.json") && std::filesystem::is_symlink(dir / "link.json"), "save keeps a dangling link");
+        expect(json.save(dir / "link.json") && std::filesystem::is_symlink(dir / "link.json"), "save keeps a link");
+        expect(std::filesystem::exists(dir / "link-target.json") && LMJson::load(dir / "link-target.json") == json, "save writes through a link");
+#ifndef _WIN32
+        std::filesystem::permissions(dir / "link-target.json", std::filesystem::perms::owner_all | std::filesystem::perms::others_read);
+        expect(json.save(dir / "link.json"), "save over an open file");
+        expect(std::filesystem::status(dir / "link-target.json").permissions() ==
+                   (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write),
+               "save makes the target private");
+#endif
+    } else {
+        std::cout << "symlinks unavailable, link checks skipped\n";
+    }
     std::atomic<int> failures{0};
     std::vector<std::thread> writers;
     for (int index = 0; index < 8; ++index) {
@@ -233,6 +348,8 @@ int main() {
     unicode();
     errors();
     mutation();
+    assignmentFromInside();
+    dumpIsAlwaysValid();
     missingAccess();
     voskResult();
     files();

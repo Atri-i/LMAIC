@@ -138,9 +138,11 @@ Ready conversions: `bool`, integers, `float`, `double`, `std::string`, `std::opt
 - If a key repeats, the last value wins.
 - Integers are kept as `int64_t`. Larger ones become `double` and lose precision. `1.0` is written as `1`; NaN and infinity are written as `null`.
 - The parser is strict: no comments, no trailing commas, valid UTF-8 only, at most 512 levels. A byte order mark at the start is skipped.
-- `dump` does not check that your strings are valid UTF-8.
+- `dump` and `save` always write valid JSON: bytes that are not valid UTF-8 become U+FFFD (`�`), one for each bad byte.
+- You may assign a value from inside itself: `json = json["result"]`, `json["copy"] = json["name"]` and `json.push(json)` are safe.
 - For structs, a missing field or `null` leaves the value that is already there, even for `std::optional`. A required key must be present but may be `null`.
-- Integer fields are not checked for range: `300` in a `uint8_t` becomes `44`, and `2.9` in an `int` becomes `2`.
+- A number that does not fit the field throws `LMJsonError`: `300` for a `uint8_t`, `-1` for an unsigned type, `1e39` for a `float`.
+  A fraction is simply cut off: `2.9` in an `int` becomes `2`.
 
 ## Errors
 
@@ -156,5 +158,5 @@ and reading must go through `const`, because a non-const `[]` is a change.
 ## Linux and Windows
 
 On Linux `save` always makes a file with mode `0600`, readable only by its owner, even when it replaces a file with other
-permissions; a symbolic link at that path is replaced by a normal file. On Windows the file gets its permissions from the folder.
+permissions. A symbolic link is followed as in [`LMFile::writeAtomic`](LMFile.md). On Windows the file gets its permissions from the folder.
 Everything else is the same.
