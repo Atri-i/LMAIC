@@ -20,7 +20,9 @@ inline constexpr int kMaxRedirects = 30;
 
 inline void checkScheme(std::string_view scheme) {
     const auto name = LMString::lower(scheme);
-    if (name != "http" && name != "https") throw LMHttpError("only http and https URLs are supported, not " + name);
+    if (name == "http" || name == "https") return;
+    const bool clean = name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789+-.") == std::string::npos;
+    throw LMHttpError("only http and https URLs are supported" + (clean ? ", not " + name : std::string()));
 }
 
 inline std::string_view schemeOf(std::string_view url) {

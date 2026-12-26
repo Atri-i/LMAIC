@@ -116,7 +116,7 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 - There is no total time limit by default. Only connecting is limited, to 300 seconds. Set `timeout` for anything that
   must not hang.
 - After a redirect with status 301, 302 or 303 a POST becomes a GET, and the headers that describe the body are removed. After 307
-  and 308 the method and the body stay the same. At most 30 redirects are followed.
+  and 308 the method and the body stay the same. At most 30 redirects are followed. Status 304 is an answer, not a redirect.
 - When a redirect leads to another origin, that is, to another scheme, host or port, **only harmless headers go there**: `Accept…`,
   `User-Agent`, `Range`, `If-…`, `Cache-Control`, `Pragma`, `Expect`, `Content-Type`, `Content-Encoding` and `Content-Language`.
   Everything else, such as `Authorization`, `Cookie` or `X-Api-Key`, is removed and does not come back, even if a later redirect returns

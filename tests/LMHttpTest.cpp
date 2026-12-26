@@ -11,6 +11,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -528,6 +529,56 @@ void redirectBodyIsHidden() {
     }
 }
 
+void notModifiedIsNotFollowed() {
+    PathServer server([](lmtest::Socket client, const std::string&) { sendAll(client, "HTTP/1.1 304 X\r\nLocation: /page\r\nETag: \"a\"\r\n\r\n"); });
+    const auto response = LMHttp::perform({.url = server.url("/page"), .headers = {"If-None-Match: \"a\""}, .timeout = std::chrono::seconds(5)});
+    expect(response.status == 304 && server.requests().size() == 1, "304 with Location is an answer, not a redirect");
+}
+
+void errorsHideCredentials() {
+    for (const char* url : {"http://bob:secret@", "http://bob:secret@127.0.0.1:99999/", "bob:secret@x://127.0.0.1/", "ftp://bob:secret@127.0.0.1/", "http://bob:secret@[::1/"}) {
+        const auto message = errorOf({.url = url});
+        expect(!message.empty() && !has(message, "secret") && !has(message, "bob"), "error without credentials: " + message);
+    }
+}
+
+#ifndef _WIN32
+void redirectReusesConnection() {
+    std::mutex mutex;
+    std::set<lmtest::Socket> clients;
+    PathServer server([&](lmtest::Socket client, const std::string& request) {
+        {
+            std::lock_guard lock(mutex);
+            clients.insert(client);
+        }
+        if (request.starts_with("GET /chunked ")) sendAll(client, "HTTP/1.1 302 X\r\nLocation: /page\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nold\r\n0\r\n\r\n");
+        else if (request.starts_with("GET /sized ")) sendAll(client, moved(302, "/page", std::string(5000, 'x')));
+        else sendAll(client, page("new"));
+    });
+    for (const char* path : {"/chunked", "/sized"}) {
+        clients.clear();
+        expect(LMHttp::perform({.url = server.url(path)}).body == "new", std::string("redirect followed: ") + path);
+        expect(clients.size() == 1, std::string("connection used again after ") + path);
+    }
+}
+
+void hugeRedirectBodyIsLeft() {
+    std::atomic_bool stop{false};
+    PathServer server([&](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /page ")) return sendAll(client, page("new"));
+        const bool chunked = request.starts_with("GET /chunked ");
+        sendAll(client, std::string("HTTP/1.1 302 X\r\nLocation: /page\r\n") + (chunked ? "Transfer-Encoding: chunked" : "Content-Length: 9000000000") + "\r\n\r\n");
+        const std::string piece = chunked ? "1000\r\n" + std::string(4096, 'x') + "\r\n" : std::string(4096, 'x');
+        while (!stop && ::send(client, piece.data(), piece.size(), lmtest::kSendFlags) > 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    for (const char* path : {"/chunked", "/sized"}) {
+        const auto error = errorOf({.url = server.url(path), .timeout = std::chrono::seconds(10)});
+        expect(error.empty(), std::string("endless redirect body is left: ") + path + " " + error);
+    }
+    stop = true;
+}
+#endif
+
 void redirectLimit() {
     PathServer server([](lmtest::Socket client, const std::string& request) {
         const int left = std::stoi(request.substr(5));
@@ -604,6 +655,12 @@ int main() {
     redirectsKeepBody();
     redirectBecomesGet();
     redirectBodyIsHidden();
+    notModifiedIsNotFollowed();
+    errorsHideCredentials();
+#ifndef _WIN32
+    redirectReusesConnection();
+    hugeRedirectBodyIsLeft();
+#endif
     redirectLimit();
     limitsCoverAllRedirects();
     onlyHttpAddresses();

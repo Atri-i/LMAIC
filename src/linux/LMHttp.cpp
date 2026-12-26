@@ -14,6 +14,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+constexpr size_t kMaxSkippedBody = 64 * 1024;
+
 void initCurlOnce() {
     static std::once_flag flag;
     std::call_once(flag, [] {
@@ -28,6 +30,7 @@ struct Transfer {
     LMHttpResponse& response;
     std::exception_ptr error{};
     std::string location{};
+    size_t skipped = 0;
     bool redirect = false;
     bool sized = false;
     bool closing = false;
@@ -40,9 +43,10 @@ void readHeader(Transfer& transfer, std::string_view line) {
     line = line.substr(0, line.find_last_not_of("\r\n") + 1);
     if (line.starts_with("HTTP/")) {
         const auto space = line.find(' ');
-        transfer.redirect = transfer.request.redirects && space != std::string_view::npos && line.substr(space + 1).starts_with('3');
+        const auto status = space == std::string_view::npos ? std::string_view{} : line.substr(space + 1);
+        transfer.redirect = transfer.request.redirects && status.starts_with('3') && !status.starts_with("304");
         transfer.closing = line.starts_with("HTTP/1.0");
-        transfer.sized = false;
+        transfer.sized = !line.starts_with("HTTP/1");
         transfer.location.clear();
     } else if (line.empty()) {
         transfer.left = transfer.redirected() && (transfer.closing || !transfer.sized);
@@ -52,7 +56,7 @@ void readHeader(Transfer& transfer, std::string_view line) {
         value.remove_prefix(std::min(value.find_first_not_of(" \t"), value.size()));
         value = value.substr(0, value.find_last_not_of(" \t") + 1);
         if (name == "location" && transfer.location.empty()) transfer.location = value;
-        else if (name == "content-length") transfer.sized = true;
+        else if (name == "content-length" || name == "transfer-encoding") transfer.sized = true;
         else if (name == "connection" && LMString::lower(value).find("close") != std::string::npos) transfer.closing = true;
     }
 }
@@ -72,7 +76,11 @@ size_t onHeader(char* data, size_t size, size_t count, void* userdata) {
 size_t onWrite(char* data, size_t size, size_t count, void* userdata) {
     auto& transfer = *static_cast<Transfer*>(userdata);
     const size_t bytes = size * count;
-    if (transfer.redirected()) return bytes;
+    if (transfer.redirected()) {
+        transfer.skipped += bytes;
+        transfer.left = transfer.skipped > kMaxSkippedBody;
+        return transfer.left ? 0 : bytes;
+    }
     try {
         if (transfer.request.onData) {
             transfer.request.onData(std::string_view(data, bytes));

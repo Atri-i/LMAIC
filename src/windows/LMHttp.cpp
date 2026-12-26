@@ -91,9 +91,10 @@ Address parseUrl(std::wstring url) {
     URL_COMPONENTSW parts{};
     parts.dwStructSize = sizeof(parts);
     parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUserNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!::WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts) || parts.dwHostNameLength == 0) {
-        throw LMHttpError("bad URL: " + narrow(url));
+    if (!::WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
+        throw LMHttpError("bad URL: " + lmaic::windows::errorText(::GetLastError(), L"winhttp.dll"));
     }
+    if (parts.dwHostNameLength == 0) throw LMHttpError("bad URL: no host");
     if (parts.dwUserNameLength > 0) throw LMHttpError("credentials in URL are not supported, use the Authorization header");
     Address address;
     address.host.assign(parts.lpszHostName, parts.dwHostNameLength);
@@ -281,7 +282,7 @@ private:
         for (const auto& header : headers) {
             const std::wstring wide = widen(header);
             if (!::WinHttpAddRequestHeaders(mRequest, wide.c_str(), static_cast<DWORD>(wide.size()), WINHTTP_ADDREQ_FLAG_ADD)) {
-                throw LMHttpError("bad header: " + header.substr(0, header.find(':')));
+                throw LMHttpError("bad header: " + header.substr(0, header.find_first_of(": \t")));
             }
         }
         const DWORD length = post ? static_cast<DWORD>(body.size()) : 0;
