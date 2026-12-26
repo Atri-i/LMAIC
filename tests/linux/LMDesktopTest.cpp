@@ -300,14 +300,14 @@ void swayTests(Fixture& fixture) {
     expect(LMDesktop::browserWindow() == "11" && LMDesktop::browserName("11") == "google-chrome", "sway: X11 browser on the current workspace");
     expect(LMDesktop::browserWindow("1") == "12" && LMDesktop::browserName("12") == "firefox", "sway: ignored workspace");
     LMDesktop::key("ctrl+shift+enter");
-    expect(fixture.called("wtype|-M|ctrl|-M|shift|-k|Return|-m|ctrl|-m|shift"), "sway: key");
+    expect(fixture.called("wtype|-s|60|-M|ctrl|-M|shift|-k|Return|-m|ctrl|-m|shift"), "sway: key");
     expectError([] { LMDesktop::key("a", "11"); }, "the active window has changed", "sway: other window");
     expectError([] { LMDesktop::browserKey("k"); }, "the active window is not a browser", "sway: no browser");
     expectError([] { LMDesktop::activateWindow("99"); }, "the window is closed", "sway: closed window");
     expectError([] { LMDesktop::activateWindow("1] kill"); }, "invalid window id", "sway: injection");
     expectError([] { LMDesktop::restoreWindow(); }, "there are no minimized windows", "sway: nothing to restore");
     LMDesktop::typeText("Луна");
-    expect(read(fixture.directory / "clipboard") == "Луна" && fixture.called("wtype|-M|ctrl|-k|v|-m|ctrl"), "sway: text");
+    expect(read(fixture.directory / "clipboard") == "Луна" && fixture.called("wtype|-s|60|-M|ctrl|-k|v|-m|ctrl"), "sway: text");
     LMDesktop::scroll(true, 2);
     LMDesktop::windowClose();
     LMDesktop::windowMinimize();
@@ -338,7 +338,7 @@ void hyprlandTests(Fixture& fixture) {
           R"({"address":"0x55aa01","class":"Brave-browser","title":"Sample - YouTube","focusHistoryID":0,"workspace":{"id":3,"name":"3"}}])");
     expect(LMDesktop::browserWindow() == "0x55aa01" && LMDesktop::browserWindow("3") == "0x55aa03", "Hyprland: browsers");
     LMDesktop::browserKey("k", true);
-    expect(fixture.called("wtype|-k|k"), "Hyprland: YouTube key");
+    expect(fixture.called("wtype|-s|60|-k|k"), "Hyprland: YouTube key");
     LMDesktop::activateWindow("0x55AA03");
     LMDesktop::windowMinimize();
     LMDesktop::windowFullscreen();

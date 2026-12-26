@@ -122,7 +122,8 @@ public:
         const auto parsed = splitShortcut(shortcut);
         std::vector<std::string> arguments;
         if (mVirtualKeyboard && LMProcess::which("wtype")) {
-            arguments.emplace_back("wtype");
+            // Without a real keyboard windows need a moment to notice the one that wtype creates.
+            arguments = {"wtype", "-s", "60"};
             for (const auto& modifier : parsed.modifiers) arguments.insert(arguments.end(), {"-M", modifier});
             arguments.insert(arguments.end(), {"-k", parsed.key});
             for (const auto& modifier : parsed.modifiers) arguments.insert(arguments.end(), {"-m", modifier});
