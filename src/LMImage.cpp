@@ -69,7 +69,7 @@ std::optional<Pixels> decodeWebp(std::string_view bytes, uint64_t maxPixels) {
         return std::nullopt;
     }
     Pixels out{static_cast<uint32_t>(width), static_cast<uint32_t>(height), {}};
-    out.rgba.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    out.rgba.resize(bytesOf(out.width, out.height));
     if (!WebPDecodeRGBAInto(data, bytes.size(), out.rgba.data(), out.rgba.size(), width * 4)) {
         return std::nullopt;
     }
@@ -138,7 +138,7 @@ Pixels oriented(const uint8_t* pixels, uint32_t width, uint32_t height, int orie
     const bool flipX = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
     const bool flipY = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
     Pixels out{swapped ? height : width, swapped ? width : height, {}};
-    const size_t size = static_cast<size_t>(width) * height * 4;
+    const size_t size = bytesOf(width, height);
     if (orientation == 1) {
         out.rgba.assign(pixels, pixels + size);
         return out;
