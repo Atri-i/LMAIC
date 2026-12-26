@@ -2,6 +2,7 @@
 #include "LMAIC/LMHotkey.h"
 
 #include "LMAIC/LMLogger.h"
+#include "LMHotkeyWayland.h"
 
 #include <X11/XKBlib.h>
 #include <X11/Xlib.h>
@@ -200,12 +201,16 @@ unsigned maskForKeysym(Display* display, KeySym sym) {
 }
 
 bool displayAvailable() {
-    Display* display = XOpenDisplay(nullptr);
-    if (!display) {
-        return false;
+    if (Display* display = XOpenDisplay(nullptr)) {
+        XCloseDisplay(display);
+        return true;
     }
-    XCloseDisplay(display);
-    return true;
+    return openWayland() != nullptr;
+}
+
+std::string keyName(const LMHotkeyCombo& combo) {
+    const char* name = XKeysymToString(static_cast<KeySym>(combo.keysym));
+    return name ? name : "NoSymbol";
 }
 
 }
@@ -228,9 +233,7 @@ std::string LMHotkeyCombo::toString() const {
             result += " + ";
         }
     }
-    const char* keyName = XKeysymToString(static_cast<KeySym>(keysym));
-    result += keyName ? keyName : "NoSymbol";
-    return result;
+    return result + keyName(*this);
 }
 
 std::optional<LMHotkeyCombo> LMHotkeyCombo::parse(std::string_view text) {
@@ -280,6 +283,7 @@ struct LMHotkey::State {
 
     using Calls = std::vector<std::pair<std::shared_ptr<std::function<void(bool)>>, bool>>;
 
+    std::unique_ptr<WaylandHotkeys> mWayland{};
     Display* mDisplay{};
     Window mRoot{};
     int mWakeRead = -1;
@@ -414,9 +418,16 @@ struct LMHotkey::State {
 
 LMHotkey::LMHotkey() : mState(std::make_unique<State>()) {
     auto& state = *mState;
+    state.mWayland = openWayland();
+    if (state.mWayland) {
+        return;
+    }
     state.mDisplay = XOpenDisplay(nullptr);
+    if (state.mDisplay && waylandSession()) {
+        LMLogger::warn("LMHotkey") << "this Wayland desktop gives no global hotkeys, only windows of X11 programs will react";
+    }
     if (!state.mDisplay) {
-        throw std::runtime_error("LMHotkey: cannot open X display");
+        throw std::runtime_error("LMHotkey: cannot open X display and Wayland gives no hotkeys");
     }
     int pipeFds[2] = {-1, -1};
     if (::pipe2(pipeFds, O_NONBLOCK | O_CLOEXEC) != 0) {
@@ -452,6 +463,9 @@ LMHotkey::LMHotkey() : mState(std::make_unique<State>()) {
 }
 
 LMHotkey::~LMHotkey() {
+    if (mState->mWayland) {
+        return;
+    }
     stop();
     auto& state = *mState;
     if (state.mThread.joinable()) {
@@ -476,6 +490,9 @@ bool LMHotkey::add(std::string_view combo, std::function<void(bool pressed)> han
         return false;
     }
     auto& state = *mState;
+    if (state.mWayland) {
+        return state.mWayland->add(*parsed, std::move(handler));
+    }
     auto shared = std::make_shared<std::function<void(bool)>>(std::move(handler));
     {
         std::lock_guard lock(state.mMutex);
@@ -503,6 +520,10 @@ void LMHotkey::remove(std::string_view combo) {
         return;
     }
     auto& state = *mState;
+    if (state.mWayland) {
+        state.mWayland->remove(*parsed);
+        return;
+    }
     {
         std::lock_guard lock(state.mMutex);
         const auto existing = state.find(*parsed);
@@ -517,6 +538,10 @@ void LMHotkey::remove(std::string_view combo) {
 
 void LMHotkey::start() {
     auto& state = *mState;
+    if (state.mWayland) {
+        state.mWayland->start();
+        return;
+    }
     if (tHandling == &state) {
         std::lock_guard lock(state.mMutex);
         if (!state.mEnding) {
@@ -537,6 +562,10 @@ void LMHotkey::start() {
 
 void LMHotkey::stop() {
     auto& state = *mState;
+    if (state.mWayland) {
+        state.mWayland->stop();
+        return;
+    }
     const bool inside = tHandling == &state;
     if (!inside && !state.mThread.joinable()) {
         return;
@@ -555,10 +584,17 @@ void LMHotkey::stop() {
 }
 
 bool LMHotkey::running() const {
-    return mState->mRunning.load();
+    return mState->mWayland ? mState->mWayland->running() : mState->mRunning.load();
 }
 
 bool LMHotkey::detectableAutoRepeat() const {
-    return mState->mDetectable;
+    return mState->mWayland || mState->mDetectable;
+}
+
+std::string LMHotkey::backend() const {
+    if (mState->mWayland) {
+        return mState->mWayland->name();
+    }
+    return waylandSession() ? "xwayland" : "x11";
 }
 // LMAIC framework

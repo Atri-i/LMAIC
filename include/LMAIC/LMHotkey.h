@@ -32,6 +32,7 @@ public:
 
     [[nodiscard]] bool running() const;
     [[nodiscard]] bool detectableAutoRepeat() const;
+    [[nodiscard]] std::string backend() const;
 
 private:
     struct State;
@@ -41,6 +42,7 @@ private:
 namespace lmaic::hotkey {
 
 [[nodiscard]] bool displayAvailable();
+void setAppId(std::string id);
 
 }
 // LMAIC framework

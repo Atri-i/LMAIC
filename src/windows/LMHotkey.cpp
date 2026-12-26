@@ -36,6 +36,8 @@ bool displayAvailable() {
     return station && ::GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof(flags), nullptr) && (flags.dwFlags & WSF_VISIBLE);
 }
 
+void setAppId(std::string) {}
+
 }
 
 std::string LMHotkeyCombo::toString() const {
@@ -239,5 +241,9 @@ bool LMHotkey::running() const {
 
 bool LMHotkey::detectableAutoRepeat() const {
     return true;
+}
+
+std::string LMHotkey::backend() const {
+    return "windows";
 }
 // LMAIC framework

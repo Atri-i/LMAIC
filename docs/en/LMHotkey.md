@@ -52,6 +52,8 @@ int main() {
 | `start()`, `stop()` | Begin and end calling the handlers |
 | `running()` | Whether handlers are being called |
 | `detectableAutoRepeat()` | Whether the system itself separates auto-repeat from real presses. For diagnostics |
+| `backend()` | How the hotkeys are taken, see [Wayland](#wayland) |
+| `lmaic::hotkey::setAppId(id)` | Tells a Wayland desktop which program asks for hotkeys |
 | `lmaic::hotkey::displayAvailable()` | Check for a desktop without an exception |
 
 `LMHotkeyCombo::parse(text)` checks a combination without taking it, for example in a settings window. `toString()` gives the standard form:
@@ -103,16 +105,34 @@ hotkeys.add("ctrl + alt + m", [handle = loop.handle()](bool pressed) {
 
 An exception that leaves a handler is written to the [log](LMLogger.md) as an error with the tag `LMHotkey`, and the hotkeys go on working. Your program does not learn about it in any other way, so catch what matters inside the handler.
 
+## Wayland
+
+On Wayland a program cannot take keys by itself, the desktop must help. `LMHotkey` chooses the way when it is created, `backend()` tells which one:
+
+| `backend()` | Where | How it behaves |
+|---|---|---|
+| `x11` | X11 | As described on this page |
+| `sway` | sway | Works in every window and keyboard layout, also after a reload of the config. `add()` gives `false` if the main config file uses the combination; included files and other programs are not seen. After a crash of your program the combination stays taken until sway reloads its config |
+| `portal` | KDE Plasma, GNOME 48 or newer and other desktops with the GlobalShortcuts portal | The desktop asks the user after `start()` and after every change, and the user may choose other keys. `add()` therefore gives `true` before the answer; a refusal goes to the log. Add everything before `start()`. `mod3` and `mod5` are not possible |
+| `xwayland` | Wayland desktops with neither | Only while a window of an X11 program is active. A warning goes to the log |
+| `windows` | Windows | As described on this page |
+
+The portal needs libsystemd when LMAIC is built (`libsystemd-dev`); without it `portal` is left out. Some desktops, GNOME among them, want to know the program: call `lmaic::hotkey::setAppId("org.example.App")` before creating the object. The id is the name of your installed `.desktop` file. On other systems the call does nothing.
+
+Hyprland has the portal, but takes keys only from its own config: add a bind with the `global` dispatcher there. `hyprctl globalshortcuts` shows the names of the hotkeys while your program runs.
+
+Checked: sway 1.9 with real key events, and xdg-desktop-portal 1.18 with a stand-in for the desktop behind it. KDE, GNOME and Hyprland themselves were not tried.
+
 ## Linux and Windows
 
 | | Linux | Windows |
 |---|---|---|
-| System | X11, `XGrabKey` | `RegisterHotKey` |
+| System | X11: `XGrabKey`; Wayland: sway or the portal | `RegisterHotKey` |
 | CapsLock, NumLock | Ignored | Ignored |
-| Release | Reported by X11 | Checked every 10 ms |
+| Release | Reported by the desktop | Checked every 10 ms |
 | Presses between `add()` and `start()` | May be delivered after `start()` | Ignored |
-| Restrictions | X11 only. In a Wayland session the object can usually be created through XWayland, but keys pressed in native Wayland windows do not reach it | Windows keeps many combinations with the Windows key for itself. `F12` alone is reserved for debuggers |
+| Restrictions | On Wayland it depends on the desktop, see [Wayland](#wayland) | Windows keeps many combinations with the Windows key for itself. `F12` alone is reserved for debuggers |
 
-`std::runtime_error` texts: `LMHotkey: cannot open X display` on Linux, `LMHotkey: no interactive desktop` on Windows, for example in a service.
+`std::runtime_error` texts: `LMHotkey: cannot open X display and Wayland gives no hotkeys` on Linux, `LMHotkey: no interactive desktop` on Windows, for example in a service.
 
 While an `LMHotkey` exists on Linux, it installs its own Xlib error handler. Errors of other X11 connections in your program are passed to the handler that was there before.

@@ -577,6 +577,7 @@ void restartFromHandler() {
 }
 
 int main() {
+    ::unsetenv("WAYLAND_DISPLAY");
     parseAcceptsForms();
     parseRejectsGarbage();
     toStringRoundTrips();
