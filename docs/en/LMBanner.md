@@ -38,7 +38,7 @@ int main() {
 | `LMBanner::render(title, fields, color)` | the banner as text; it prints nothing itself |
 | `LMBanner::colorWanted()` | whether colours should be used |
 | `LMBanner::version()` | the LMAIC version |
-| `LMBanner::modules()` | the optional modules requested at build time, separated by spaces |
+| `LMBanner::modules()` | the optional modules in this build, separated by spaces |
 
 ## Behaviour to know
 
@@ -47,7 +47,8 @@ int main() {
 - Colours are 24-bit; an old terminal may show them wrongly.
 - The logo is 30 columns wide and cannot be changed. Long lines on the right are not cut, so a narrow window will wrap them.
 - Fields that the system does not give are left out. On Linux this can happen to the CPU name on ARM.
-- `modules()` shows what was requested. A module that CMake skipped, because its library was missing, is still in the list.
+- The field `Modules` names the base modules, which are always there: `Logger`, `File`, `Http`, `Image`, `String`, `Text`, `Util`, `Exception`, `Banner`, `BootScreen`. After them come the optional ones from `modules()`.
+- A module that CMake skipped, because its library was missing, is not in the list.
 
 ## Errors
 

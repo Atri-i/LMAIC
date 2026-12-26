@@ -17,6 +17,8 @@
 
 namespace {
 
+constexpr std::string_view kBaseModules = "Logger File Http Image String Text Util Exception Banner BootScreen";
+
 constexpr std::array<std::string_view, 14> kLogo = {
     "        ▄  ▄  ▄  ▄  ▄  ▄      ",
     "     ▄▄▄█▄▄█▄▄█▄▄█▄▄█▄▄█▄▄▄   ",
@@ -132,6 +134,20 @@ std::string compiler() {
 #endif
 }
 
+std::string builtModules() {
+    std::string names = " " LMAIC_MODULES_STRING " ";
+    [[maybe_unused]] const auto drop = [&](std::string_view name) {
+        if (const auto at = names.find(" " + std::string(name) + " "); at != std::string::npos) names.erase(at, name.size() + 1);
+    };
+#ifndef LMAIC_HAS_AUDIO
+    drop("Audio");
+#endif
+#ifndef LMAIC_HAS_HOTKEY
+    drop("Hotkey");
+#endif
+    return names.size() > 2 ? names.substr(1, names.size() - 2) : std::string();
+}
+
 }
 
 namespace LMBanner {
@@ -141,7 +157,8 @@ std::string_view version() {
 }
 
 std::string_view modules() {
-    return LMAIC_MODULES_STRING;
+    static const std::string names = builtModules();
+    return names;
 }
 
 std::vector<LMBannerField> systemFields() {
@@ -158,7 +175,7 @@ std::vector<LMBannerField> systemFields() {
     fields.push_back({"Compiler", compiler()});
     std::string framework = "LMAIC " + std::string(version());
     fields.push_back({"Framework", framework});
-    std::string mods = "Logger Text Http Image File Exception Banner";
+    std::string mods(kBaseModules);
     if (!modules().empty()) mods += " " + std::string(modules());
     fields.push_back({"Modules", mods});
     return fields;

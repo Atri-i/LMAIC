@@ -21,6 +21,10 @@ void expect(bool condition, std::string_view what) {
     }
 }
 
+bool hasWord(std::string_view text, std::string_view word) {
+    return (" " + std::string(text) + " ").find(" " + std::string(word) + " ") != std::string::npos;
+}
+
 std::string readFile(const std::filesystem::path& path) {
     std::ifstream file(path);
     std::stringstream buffer;
@@ -60,6 +64,21 @@ int main() {
     bool hasFramework = false;
     for (const auto& field : LMBanner::systemFields()) hasFramework |= field.key == "Framework";
     expect(hasFramework, "framework field");
+
+    std::string modules;
+    for (const auto& field : LMBanner::systemFields()) {
+        if (field.key == "Modules") modules = field.value;
+    }
+    for (const char* name : {"Logger", "File", "Http", "Image", "String", "Text", "Util", "Exception", "Banner", "BootScreen"}) {
+        expect(hasWord(modules, name), std::string("base module listed: ") + name);
+    }
+    expect(modules.ends_with(LMBanner::modules()), "optional modules listed");
+#ifndef LMAIC_HAS_AUDIO
+    expect(!hasWord(modules, "Audio"), "skipped Audio module not listed");
+#endif
+#ifndef LMAIC_HAS_HOTKEY
+    expect(!hasWord(modules, "Hotkey"), "skipped Hotkey module not listed");
+#endif
 
     const auto path = std::filesystem::temp_directory_path() / ("lmbanner-" + std::to_string(lmtest::processId()) + ".log");
     {
