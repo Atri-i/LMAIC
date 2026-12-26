@@ -38,7 +38,7 @@ int main() {
 
 | Имя | Что делает |
 |---|---|
-| `LMImage(width, height)` | прозрачная чёрная картинка |
+| `LMImage(width, height)` | прозрачная чёрная картинка; `std::length_error`, если размер невозможно большой |
 | `LMImage(width, height, bytes)` | картинка из готовых байтов RGBA |
 | `LMImage::decode(bytes, maxPixels)`, `LMImage::load(path, maxPixels)` | открывают картинку из памяти или из файла; если не вышло — `std::nullopt`. `maxPixels` можно не указывать |
 | `LMImage::kMaxPixels` | предел по умолчанию: 64 × 1024 × 1024 пикселей, например 8192 × 8192 |

@@ -42,6 +42,14 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
     return static_cast<bool>(file);
 }
 
+size_t bytesOf(uint32_t width, uint32_t height) {
+    const uint64_t pixels = static_cast<uint64_t>(width) * height;
+    if (pixels > std::numeric_limits<size_t>::max() / 4) {
+        throw std::length_error("LMImage: the picture is too large");
+    }
+    return static_cast<size_t>(pixels) * 4;
+}
+
 struct Pixels {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -178,11 +186,11 @@ std::optional<Pixels> decodePixels(std::string_view bytes, uint64_t maxPixels) {
 }
 
 LMImage::LMImage(uint32_t width, uint32_t height)
-    : mWidth(width), mHeight(height), mRgba(static_cast<size_t>(width) * height * 4, 0) {}
+    : mWidth(width), mHeight(height), mRgba(bytesOf(width, height), 0) {}
 
 LMImage::LMImage(uint32_t width, uint32_t height, std::vector<uint8_t> rgba)
     : mWidth(width), mHeight(height), mRgba(std::move(rgba)) {
-    if (mRgba.size() != static_cast<size_t>(width) * height * 4) {
+    if (mRgba.size() != bytesOf(width, height)) {
         throw std::invalid_argument("LMImage: rgba size does not match width * height * 4");
     }
 }
@@ -245,18 +253,18 @@ LMImage LMImage::resized(uint32_t width, uint32_t height) const {
     if (empty() || width == 0 || height == 0) {
         return out;
     }
-    const float ratioX = width > 1 ? float(mWidth - 1) / float(width - 1) : 0.f;
-    const float ratioY = height > 1 ? float(mHeight - 1) / float(height - 1) : 0.f;
+    const double ratioX = width > 1 ? double(mWidth - 1) / double(width - 1) : 0.0;
+    const double ratioY = height > 1 ? double(mHeight - 1) / double(height - 1) : 0.0;
     for (uint32_t j = 0; j < height; ++j) {
-        const float fy = ratioY * float(j);
-        const auto y0 = static_cast<uint32_t>(fy);
+        const double fy = ratioY * double(j);
+        const auto y0 = std::min(static_cast<uint32_t>(fy), mHeight - 1);
         const auto y1 = std::min(y0 + 1, mHeight - 1);
-        const float wy = fy - float(y0);
+        const auto wy = static_cast<float>(fy - double(y0));
         for (uint32_t i = 0; i < width; ++i) {
-            const float fx = ratioX * float(i);
-            const auto x0 = static_cast<uint32_t>(fx);
+            const double fx = ratioX * double(i);
+            const auto x0 = std::min(static_cast<uint32_t>(fx), mWidth - 1);
             const auto x1 = std::min(x0 + 1, mWidth - 1);
-            const float wx = fx - float(x0);
+            const auto wx = static_cast<float>(fx - double(x0));
             for (int c = 0; c < 4; ++c) {
                 auto at = [&](uint32_t x, uint32_t y) { return float(mRgba[(static_cast<size_t>(y) * mWidth + x) * 4 + c]); };
                 const float top = at(x0, y0) * (1 - wx) + at(x1, y0) * wx;

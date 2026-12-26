@@ -38,7 +38,7 @@ It prints `32x32 cba6f7ff`.
 
 | Name | What it does |
 |---|---|
-| `LMImage(width, height)` | a transparent black picture |
+| `LMImage(width, height)` | a transparent black picture; `std::length_error` if the size is impossibly large |
 | `LMImage(width, height, bytes)` | a picture from ready RGBA bytes |
 | `LMImage::decode(bytes, maxPixels)`, `LMImage::load(path, maxPixels)` | open a picture from memory or from a file; `std::nullopt` if it does not work. `maxPixels` may be left out |
 | `LMImage::kMaxPixels` | the default limit: 64 × 1024 × 1024 pixels, for example 8192 × 8192 |

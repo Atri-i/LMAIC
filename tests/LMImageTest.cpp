@@ -297,6 +297,27 @@ void cameraRotation() {
     for (std::size_t size = 0; size < 34; ++size) expect(plain(whole.substr(0, size)), "cut exif is ignored");
 }
 
+void hugeSides() {
+    LMImage wide(16777220, 1);
+    wide.setPixel(16777219, 0, 0x11223344u);
+    expect(wide.resized(2, 1).pixel(1, 0) == 0x11223344u, "very wide picture keeps its last pixel");
+    LMImage tall(1, 16777220);
+    tall.setPixel(0, 16777219, 0x11223344u);
+    expect(tall.resized(1, 2).pixel(0, 1) == 0x11223344u, "very tall picture keeps its last pixel");
+    const auto refused = [](auto&& create) {
+        try {
+            create();
+        } catch (const std::length_error&) {
+            return true;
+        }
+        return false;
+    };
+    constexpr uint32_t half = 0x80000000u;
+    expect(refused([] { LMImage image(half, half); }), "size that overflows is refused");
+    expect(refused([] { LMImage image(half, half, {}); }), "overflowing size does not match empty bytes");
+    expect(refused([] { static_cast<void>(LMImage(1, 1).resized(half, half)); }), "resize to an overflowing size is refused");
+}
+
 void jpegSizeLimit() {
     expect(LMImage(65536, 1).encodeJpeg().empty(), "too wide for jpeg");
     expect(!LMImage(65535, 1).encodeJpeg().empty(), "widest jpeg");
@@ -315,6 +336,7 @@ int main() {
     pnmUsesItsMaximum();
     cameraRotation();
     jpegSizeLimit();
+    hugeSides();
     mirrorSwapsColumns();
     resizeKeepsCornersAndSize();
     pngIsLossless();
