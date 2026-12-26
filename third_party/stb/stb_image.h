@@ -3090,7 +3090,7 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
                // if we're out of data, just skip decoding this MCU
                // progressive coeffs got initialized at setup so this is fine
-               if (!z->nomore) {
+               if (!z->nomore || z->code_bits > 0 || z->eob_run > 0) {
                   if (z->spec_start == 0) {
                      if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
                         return 0;
@@ -7338,7 +7338,7 @@ static void *stbi__pnm_load(stbi__context *s, int *x, int *y, int *comp, int req
             STBI_FREE(out);
             return NULL; // error already set
          }
-         if (val > maxv) val = maxv - 1;
+         if (val > maxv) val = maxv;
          if (bpv == 1)
             out[i] = (stbi_uc)val;
          else {
@@ -7355,7 +7355,7 @@ static void *stbi__pnm_load(stbi__context *s, int *x, int *y, int *comp, int req
       for (i = 0; i < nvals; ++i) {
          stbi__uint32 val = (out[i*2 + 0] << 8) + out[i*2 + 1]; // BE
          if (maxv != expected_maxv) {
-            if (val >= (stbi__uint32)maxv) val = maxv - 1;
+            if (val > (stbi__uint32)maxv) val = maxv;
             val = (val * expected_maxv) / maxv;
          }
          out16[i] = (stbi__uint16)val;
@@ -7363,7 +7363,7 @@ static void *stbi__pnm_load(stbi__context *s, int *x, int *y, int *comp, int req
    } else if (maxv != expected_maxv) {
       for (i = 0; i < nvals; ++i) {
          int val = out[i];
-         if (val >= maxv) val = maxv - 1;
+         if (val > maxv) val = maxv;
          out[i] = (stbi_uc)((val * expected_maxv) / maxv);
       }
    }

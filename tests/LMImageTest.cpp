@@ -208,6 +208,41 @@ void damagedFilesAreSafe() {
     expect(!LMImage::decode("\xFF\xD8\xFF\xC4"s + number(static_cast<uint32_t>(table.size() + 2), 2, false) + table), "oversized huffman table is refused");
 }
 
+std::string fromHex(std::string_view text) {
+    std::string out;
+    for (std::size_t i = 0; i + 1 < text.size(); i += 2) out += static_cast<char>(std::stoi(std::string(text.substr(i, 2)), nullptr, 16));
+    return out;
+}
+
+void progressiveJpegIsWhole() {
+    const auto image = LMImage::decode(fromHex(
+        "ffd8ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b101610111314151515"
+        "0c0f171816141812141514ffc2000b080008001001011100ffc4001500010100000000000000000000000000000001ffda00080101000000018fffc4"
+        "001510010100000000000000000000000000000007ffda000801010001050286218fffc400171000030100000000000000000000000000000583c2ff"
+        "da0008010100063f02771d8ee3b3ffc40014100100000000000000000000000000000010ffda0008010100013f212eff00ffda0008010100000010ff"
+        "00ffc40014100100000000000000000000000000000010ffda0008010100013f100cff00ffd9"));
+    expect(image && image->width() == 16 && image->height() == 8, "progressive jpeg decodes");
+    if (!image) return;
+    for (uint32_t x = 0; x < 16; ++x) {
+        const auto grey = image->pixel(x, 7) >> 24;
+        expect(x % 8 < 4 ? grey < 20 : grey > 235, "progressive jpeg keeps its last blocks: " + std::to_string(x) + " " + std::to_string(grey));
+    }
+}
+
+void pnmUsesItsMaximum() {
+    const auto greys = [](const std::string& file) {
+        const auto image = LMImage::decode(file);
+        std::string out;
+        for (uint32_t x = 0; image && x < image->width(); ++x) out += std::to_string(image->pixel(x, 0) >> 24) + " ";
+        return out;
+    };
+    expect(greys("P5 2 1 1\n\0\1"s) == "0 255 ", "pgm of zeros and ones");
+    expect(greys("P2 3 1 15\n0 3 15\n") == "0 51 255 ", "text pgm up to 15");
+    expect(greys("P2 2 1 15\n15 99\n") == "255 255 ", "too large values are white");
+    expect(greys("P5 3 1 1023\n\0\0\1\xFF\3\xFF"s) == "0 127 255 ", "pgm up to 1023");
+    expect(greys("P5 2 1 255\n\x7F\xFF"s) == "127 255 ", "usual pgm");
+}
+
 std::string exif(uint32_t orientation, bool little, uint32_t type = 3, uint32_t entries = 2, uint32_t offset = 8) {
     const auto entry = [&](uint32_t tag, uint32_t value) {
         return number(tag, 2, little) + number(type, 2, little) + number(1, 4, little) + number(value, 2, little) + number(0, 2, little);
@@ -276,6 +311,8 @@ int main() {
     lackOfMemoryIsNullopt();
     topDownBmp();
     damagedFilesAreSafe();
+    progressiveJpegIsWhole();
+    pnmUsesItsMaximum();
     cameraRotation();
     jpegSizeLimit();
     mirrorSwapsColumns();
