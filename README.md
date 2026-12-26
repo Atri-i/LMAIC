@@ -10,11 +10,7 @@ LMAIC is a light C++20 framework for Linux and Windows. It is one static library
 (logs, files, HTTP, images, strings, exceptions) and optional modules that you switch on by name
 (JSON, async, processes, audio, hotkeys, speech, desktop control). The public headers are the same on both systems.
 
-> **Early version (0.2.0).** The API may still change.
->
-> Known problems, to be fixed in the next updates:
-> - `LMImage` can crash on damaged or 16-bit pictures. Do not open pictures from strangers with it yet.
-> - `json = json["result"]` can crash. Copy first: `LMJson part = json["result"]; json = part;`
+> **Early version (0.2.1).** The API may still change. What is new: [changes](CHANGELOG.md).
 
 ## First program
 
@@ -151,3 +147,4 @@ What differs between the systems: [Platforms](docs/en/Platforms.md).
 
 LMAIC is under the [MIT license](LICENSE). The folder `third_party/stb` holds `stb_image` and `stb_image_write` by Sean Barrett
 and contributors under their own license: MIT or public domain, your choice. Its text is at the end of each file.
+`stb_image` here has a few small fixes of our own.

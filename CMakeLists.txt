@@ -1,7 +1,7 @@
 # LMAIC framework
 cmake_minimum_required(VERSION 3.16)
 
-project(LMAIC VERSION 0.2.0 LANGUAGES CXX
+project(LMAIC VERSION 0.2.1 LANGUAGES CXX
         DESCRIPTION "We don't need a whole browser to get things done")
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
