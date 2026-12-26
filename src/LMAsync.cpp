@@ -48,16 +48,23 @@ LMFuture<void> LMSleep(LMEventLoop::Clock::duration duration, LMCancel cancel) {
 LMThreadPool::LMThreadPool(std::size_t threads, std::string name) : mName(std::move(name)) {
     threads = std::max<std::size_t>(threads, 1);
     mThreads.reserve(threads);
-    for (std::size_t i = 0; i < threads; ++i) {
-        mThreads.emplace_back([this, i] {
-            const auto title = (mName + "-" + std::to_string(i)).substr(0, 15);
-            lmaic::platform::setThreadName(title);
-            work();
-        });
+    try {
+        for (std::size_t i = 0; i < threads; ++i) {
+            mThreads.emplace_back([this, i] {
+                const auto title = (mName + "-" + std::to_string(i)).substr(0, 15);
+                lmaic::platform::setThreadName(title);
+                work();
+            });
+        }
+    } catch (...) {
+        finish();
+        throw;
     }
 }
 
-LMThreadPool::~LMThreadPool() {
+LMThreadPool::~LMThreadPool() { finish(); }
+
+void LMThreadPool::finish() noexcept {
     {
         std::lock_guard lock(mMutex);
         mStopping = true;

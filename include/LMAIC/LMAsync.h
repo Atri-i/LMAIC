@@ -52,6 +52,7 @@ public:
 
 private:
     void work();
+    void finish() noexcept;
 
     mutable std::mutex mMutex;
     std::condition_variable mWake;

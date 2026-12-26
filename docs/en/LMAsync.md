@@ -98,7 +98,7 @@ loop.run();
 - `runFor()` does not react to `stop()`. The request is kept, and the next `run()` returns immediately. The same happens if you call `stop()` before `run()`.
 - `setMaxWait(0ms)` means that the loop never sleeps and uses a whole CPU core.
 - `every()` does not catch up. If the loop was busy and several ticks were missed, you get one call.
-- You may run the loop from inside a task, a timer or a watch, for example with `LMRunUntilReady()`. Such a nested wait first runs the tasks that were already queued, in their order, and then new ones, timers and watches. The outer task goes on only when everything started inside it has returned, so prefer `co_await` where you can.
+- You may run the loop from inside a task, a timer or a watch, for example with `LMRunUntilReady()`. Such a nested wait first runs the tasks that were already queued, in their order, and then new ones, timers and watches. The outer task goes on only when everything started inside it has returned, so prefer `co_await` where you can. Every such wait stays on the stack until it returns: thousands of queued tasks that all wait like this can exhaust it.
 - A repeating timer is never entered again while its own callback is still running, not even from a nested wait. A watch and a hook can be: read the data before you start a nested wait.
 - A cancelled timer never fires, but the objects captured by its task are released only when its time comes.
 - `watch()` reports a state, not a change: the callback is called again and again until you read the data. Cancel the watch before you close the descriptor.
@@ -193,7 +193,7 @@ int main() {
 | `LMCancel` | A shared flag. Copies refer to the same flag. `cancel()`, `cancelled()`, `throwIfCancelled()`. It does not interrupt anything by itself, the code has to look at it |
 | `LMCancelled` | The exception for a cancelled operation, derives from `LMException` |
 | `LMRunInPool(f)`, `LMRunInPool(pool, f)` | Run `f` on a pool thread and get an `LMFuture` of its result. The function object must be copyable |
-| `LMThreadPool(count, name)` | Your own pool. The destructor finishes all queued tasks first |
+| `LMThreadPool(count, name)` | Your own pool. The destructor finishes all queued tasks first. If the system cannot start all the threads, the constructor throws `std::system_error` |
 | `LMThreadPool::global()` | The shared pool, 2 to 8 threads depending on the CPU |
 | `LMAsyncScope` | `scope << future` keeps the task alive until it ends and logs its error, except `LMCancelled` and `LMInterrupted`. Finished tasks are freed along the way. `empty()`, `size()`, `waitAll(loop)` |
 | `LMRunUntilReady(loop, future)` | Run the loop until the future is ready and return its value or throw its error. Meant for `main` and tests, inside a coroutine use `co_await` |
@@ -233,6 +233,7 @@ int main() {
 - `connectQueued()` copies the arguments and calls the slot on the given loop. Without a loop argument it takes the current one and throws `LMException` if there is none. A delivery that is still queued is dropped when you disconnect.
 - `LMConnection` disconnects in its destructor. Do not ignore the returned value, or the slot is gone at once. `release()` leaves the slot connected for the whole life of the signal. `LMConnections` keeps several connections: `connections += signal.connect(...)`.
 - You may connect and disconnect during `emit()`. A new slot is called from the next `emit()` on.
+- A disconnected slot is freed at the next `emit()` or together with the signal. The signal holds no lock while it calls or frees slots, so a slot may use the same signal, even in the destructor of an object that it captured.
 - An exception from a direct slot leaves `emit()`, and the slots after it are not called.
 - `disconnect()` from another thread does not wait for a call that is already running.
 

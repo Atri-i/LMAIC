@@ -2,12 +2,17 @@
 #include <LMAIC/LMAsync.h>
 #include <LMAIC/LMFuture.h>
 
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -308,6 +313,51 @@ void ownPool() {
     expect(sum == 49 * 50 / 2, "own pool sum");
 }
 
+#ifdef __linux__
+bool threadStarts() {
+    try {
+        std::thread([] {}).join();
+        return true;
+    } catch (const std::system_error&) {
+        return false;
+    }
+}
+
+void poolReportsMissingThreads() {
+    rlimit old {};
+    ::getrlimit(RLIMIT_NPROC, &old);
+    const auto limit = [&](rlim_t value) {
+        const rlimit next { std::min(value, old.rlim_cur), old.rlim_max };
+        ::setrlimit(RLIMIT_NPROC, &next);
+    };
+    limit(1);
+    if (threadStarts()) {
+        limit(old.rlim_cur);
+        std::cout << "thread limit has no effect for this user, pool test skipped\n";
+        return;
+    }
+    rlim_t low = 1;
+    rlim_t high = std::min<rlim_t>(old.rlim_cur, 1 << 20);
+    while (high - low > 1) {
+        const auto middle = low + (high - low) / 2;
+        limit(middle);
+        (threadStarts() ? high : low) = middle;
+    }
+    limit(high + 20);
+    bool threw = false;
+    try {
+        LMThreadPool pool(400, "toomany");
+    } catch (const std::system_error&) {
+        threw = true;
+    }
+    limit(old.rlim_cur);
+    expect(threw, "pool without enough threads throws");
+    LMEventLoop loop;
+    LMThreadPool pool(2, "again");
+    expect(LMRunUntilReady(loop, LMRunInPool(pool, [] { return 5; })) == 5, "pool works after a failed one");
+}
+#endif
+
 struct Flag {
     bool* destroyed;
     ~Flag() { *destroyed = true; }
@@ -381,6 +431,9 @@ int main() {
     waitInsideTask();
     poolPropagatesExceptions();
     ownPool();
+#ifdef __linux__
+    poolReportsMissingThreads();
+#endif
 #if defined(__has_feature)
 #if !__has_feature(address_sanitizer)
     deadLoopDoesNotCrash();
