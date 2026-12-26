@@ -1,6 +1,8 @@
 // LMAIC framework
 #include <LMAIC/LMHotkey.h>
+#include <LMAIC/LMLogger.h>
 
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #ifdef LMAIC_HOTKEY_TEST_HAS_XTEST
@@ -10,15 +12,107 @@
 #include <X11/extensions/XInput2.h>
 #endif
 
+#include <dlfcn.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
+
+namespace {
+
+class FakeServer final {
+public:
+    FakeServer() {
+        if (::pipe(mPipe) != 0) std::abort();
+        mScreen.root = 1;
+        mDisplay.fd = mPipe[0];
+        mDisplay.nscreens = 1;
+        mDisplay.screens = &mScreen;
+        current = this;
+    }
+    ~FakeServer() {
+        current = nullptr;
+        ::close(mPipe[0]);
+        ::close(mPipe[1]);
+    }
+    FakeServer(const FakeServer&) = delete;
+    FakeServer& operator=(const FakeServer&) = delete;
+
+    void send(int type) {
+        std::lock_guard lock(mMutex);
+        mEvents.push_back(type);
+        if (::write(mPipe[1], "e", 1) != 1) std::abort();
+    }
+
+    [[nodiscard]] int pending() {
+        std::lock_guard lock(mMutex);
+        return static_cast<int>(mEvents.size());
+    }
+
+    void next(XEvent& event) {
+        std::lock_guard lock(mMutex);
+        char byte = 0;
+        if (::read(mPipe[0], &byte, 1) != 1) std::abort();
+        event.type = mEvents.front();
+        event.xkey.keycode = kKeycode;
+        event.xkey.state = Mod4Mask;
+        mEvents.pop_front();
+    }
+
+    [[nodiscard]] Display* display() { return reinterpret_cast<Display*>(&mDisplay); }
+
+    static constexpr KeyCode kKeycode = 75;
+    static inline FakeServer* current = nullptr;
+
+private:
+    std::remove_pointer_t<_XPrivDisplay> mDisplay{};
+    Screen mScreen{};
+    int mPipe[2] = {-1, -1};
+    std::mutex mMutex;
+    std::deque<int> mEvents{};
+};
+
+template <typename Function>
+Function* real(const char* name) {
+    return reinterpret_cast<Function*>(::dlsym(RTLD_NEXT, name));
+}
+
+}
+
+#define LMAIC_FAKE_X(result, name, parameters, arguments, fake)                \
+    extern "C" result name parameters {                                        \
+        if (FakeServer::current) fake;                                         \
+        static auto* const original = real<result parameters>(#name);          \
+        return original arguments;                                             \
+    }
+
+LMAIC_FAKE_X(Display*, XOpenDisplay, (const char* name), (name), return FakeServer::current->display())
+LMAIC_FAKE_X(int, XCloseDisplay, (Display* display), (display), return 0)
+LMAIC_FAKE_X(int, XSync, (Display* display, Bool discard), (display, discard), return 0)
+LMAIC_FAKE_X(int, XGrabKey, (Display* display, int keycode, unsigned modifiers, Window window, Bool owner, int pointer, int keyboard),
+             (display, keycode, modifiers, window, owner, pointer, keyboard), return 0)
+LMAIC_FAKE_X(int, XUngrabKey, (Display* display, int keycode, unsigned modifiers, Window window), (display, keycode, modifiers, window), return 0)
+LMAIC_FAKE_X(int, XPending, (Display* display), (display), return FakeServer::current->pending())
+LMAIC_FAKE_X(int, XNextEvent, (Display* display, XEvent* event), (display, event), { FakeServer::current->next(*event); return 0; })
+LMAIC_FAKE_X(int, XEventsQueued, (Display* display, int mode), (display, mode), return 0)
+LMAIC_FAKE_X(KeyCode, XKeysymToKeycode, (Display* display, KeySym sym), (display, sym), return FakeServer::kKeycode)
+LMAIC_FAKE_X(XModifierKeymap*, XGetModifierMapping, (Display* display), (display), return nullptr)
+LMAIC_FAKE_X(Bool, XkbSetDetectableAutoRepeat, (Display* display, Bool detectable, Bool* supported), (display, detectable, supported),
+             { *supported = True; return True; })
 
 namespace {
 
@@ -88,6 +182,40 @@ void toStringRoundTrips() {
         const auto again = combo ? LMHotkeyCombo::parse(combo->toString()) : std::nullopt;
         expect(combo && again && *combo == *again, std::string("round trip ") + text);
     }
+}
+
+void handlerExceptionsAreLogged() {
+    const auto log = std::filesystem::temp_directory_path() / ("lmhotkey-" + std::to_string(::getpid()) + ".log");
+    LMLogger::setLogFileForGlobal(log);
+    std::atomic_int presses{0};
+    std::atomic_int releases{0};
+    {
+        FakeServer server;
+        LMHotkey hotkey;
+        expect(hotkey.add("super+F9", [&](bool pressed) {
+            if (pressed) {
+                ++presses;
+                throw std::runtime_error("press failed");
+            }
+            ++releases;
+            throw 1;
+        }), "combination added to the fake server");
+        hotkey.start();
+        for (int round = 0; round < 2; ++round) {
+            server.send(KeyPress);
+            server.send(KeyRelease);
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (releases.load() < 2 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        expect(hotkey.running(), "hotkeys work after an exception");
+        hotkey.stop();
+    }
+    expect(presses.load() == 2 && releases.load() == 2, "handler called again after an exception");
+    std::ifstream file(log);
+    const std::string text{std::istreambuf_iterator<char>(file), {}};
+    expect(text.find("[LMHotkey][ERR]: handler threw: ") != std::string::npos && text.find("press failed\n") != std::string::npos, "exception logged: " + text);
+    expect(text.find("handler threw\n") != std::string::npos, "unknown exception logged: " + text);
+    std::filesystem::remove(log);
 }
 
 void startStopIsQuick() {
@@ -379,6 +507,7 @@ int main() {
     parseAcceptsForms();
     parseRejectsGarbage();
     toStringRoundTrips();
+    handlerExceptionsAreLogged();
 
     if (lmaic::hotkey::displayAvailable()) {
         startStopIsQuick();

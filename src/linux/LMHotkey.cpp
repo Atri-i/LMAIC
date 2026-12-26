@@ -1,6 +1,8 @@
 // LMAIC framework
 #include "LMAIC/LMHotkey.h"
 
+#include "LMAIC/LMLogger.h"
+
 #include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -361,6 +363,16 @@ struct LMHotkey::State {
         }
     }
 
+    static void notify(const std::function<void(bool)>& handler, bool pressed) {
+        try {
+            handler(pressed);
+        } catch (const std::exception& error) {
+            LMLogger::err("LMHotkey") << "handler threw: " << error;
+        } catch (...) {
+            LMLogger::err("LMHotkey") << "handler threw";
+        }
+    }
+
     void run() {
         std::array<pollfd, 2> fds{{
             {ConnectionNumber(mDisplay), POLLIN, 0},
@@ -373,7 +385,7 @@ struct LMHotkey::State {
                 dispatch(calls);
             }
             for (const auto& [handler, pressed] : calls) {
-                (*handler)(pressed);
+                notify(*handler, pressed);
             }
             if (mStopRequested.load()) {
                 break;
