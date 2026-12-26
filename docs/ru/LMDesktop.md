@@ -63,7 +63,7 @@ int main() {
 |---|---|
 | `activeWindow()` | Идентификатор активного окна |
 | `browserName(window)` | `firefox`, `firefox-esr`, `chromium`, `google-chrome`, `brave-browser` или `microsoft-edge`. Для любого другого окна — пустая строка |
-| `browserWindow(ignoredDesktop)` | Верхнее окно браузера, сначала на текущем рабочем столе, потом на остальных. Пусто, если такого нет. На Linux стол с именем `ignoredDesktop` пропускается |
+| `browserWindow(ignoredDesktop)` | Верхнее окно браузера, сначала на текущем рабочем столе, потом на остальных. Пусто, если такого нет. На Linux стол с именем `ignoredDesktop` пропускается; в KDE на Wayland окно, которое видно на всех столах, не пропускается |
 | `activateWindow(window)` | Перейти к окну, ждёт до 2 секунд |
 | `key(shortcut)` | Нажать сочетание, например `"ctrl+shift+t"` |
 | `key(shortcut, expectedWindow)` | То же, но только если это окно всё ещё активно |

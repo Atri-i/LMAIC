@@ -218,12 +218,14 @@ public:
     }
 };
 
+// Only a running bspwm answers. The name of the window manager says nothing: "wmname LG3D" is common in bspwmrc.
 bool runsBspwm() {
     if (!LMProcess::which("bspc")) return false;
-    const auto check = matches(property({"-root"}, "_NET_SUPPORTING_WM_CHECK"), "0x[0-9a-fA-F]+", 0);
-    if (check.empty()) return true;
-    const auto name = property({"-id", check.front()}, "_NET_WM_NAME");
-    return name.empty() || name.find("bspwm") != std::string::npos;
+    try {
+        return LMProcess::run({"bspc", "query", "-M"}, {.timeout = 5s}).ok();
+    } catch (const LMProcessError&) {
+        return false;
+    }
 }
 
 std::unique_ptr<DesktopBackend> backend() {

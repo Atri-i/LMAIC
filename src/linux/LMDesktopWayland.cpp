@@ -407,17 +407,26 @@ public:
     std::string title(const std::string& window) override { return run({"kdotool", "getwindowname", window}); }
     std::string browser(const std::string& window) override { return browserFromClass(run({"kdotool", "getwindowclassname", window})); }
 
-    std::string browserWindow(const std::string&) override {
+    std::string browserWindow(const std::string& ignoredDesktop) override {
+        std::string elsewhere;
         try {
             const auto found = run({"kdotool", "search", "--class", "firefox|chrom|brave|edge"});
+            const auto ignored = ignoredDesktop.empty() ? std::string() : desktopNumber(ignoredDesktop);
+            const auto current = run({"kdotool", "get_desktop"});
             const auto lines = LMString::split(found, '\n');
             for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
                 const auto window = windowId(trim(*line));
-                if (!browser(window).empty()) return window;
+                if (browser(window).empty()) continue;
+                // A window on all desktops has no number.
+                const auto desktop = run({"kdotool", "get_desktop_for_window", window});
+                const bool everywhere = !LMString::toInt(desktop);
+                if (!everywhere && !ignored.empty() && desktop == ignored) continue;
+                if (everywhere || desktop == current) return window;
+                if (elsewhere.empty()) elsewhere = window;
             }
         } catch (const LMDesktopError&) {
         }
-        return {};
+        return elsewhere;
     }
 
     void activate(const std::string& window) override { run({"kdotool", "windowactivate", window}, 2s); }
@@ -427,6 +436,17 @@ public:
     void fullscreen() override { invoke("Window Fullscreen"); }
 
 private:
+    // kdotool counts desktops from 1, KWin from 0.
+    static std::string desktopNumber(const std::string& name) {
+        const auto answer = parse(run({"busctl", "--user", "--json=short", "get-property", "org.kde.KWin", "/VirtualDesktopManager",
+                                       "org.kde.KWin.VirtualDesktopManager", "desktops"}),
+                                  "busctl");
+        for (const auto& desktop : answer["data"].array()) {
+            if (desktop[std::size_t{2}].asString() == name) return std::to_string(desktop[std::size_t{0}].asInt() + 1);
+        }
+        return {};
+    }
+
     static void invoke(const char* action) {
         run({"busctl", "--user", "call", "org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", action});
     }

@@ -37,6 +37,7 @@ int mock(int argc, char** argv) {
     std::string invocation = name;
     for (int index = 1; index < argc; ++index) invocation += "|" + std::string(argv[index]);
     std::ofstream(directory / "calls", std::ios::app) << invocation << '\n';
+    if (name == "bspc" && std::string(argv[argc - 1]) == "-M") return fs::exists(directory / "bspc-dead") ? 1 : 0;
     if (read(directory / "fail") == name) return 7;
     const std::string command = argc > 1 ? argv[1] : "";
     if (name == "xdotool" && command == "getactivewindow") {
@@ -57,6 +58,10 @@ int mock(int argc, char** argv) {
         std::cout << read(directory / "tree") << '\n';
     } else if (name == "hyprctl") {
         std::cout << (command == "dispatch" ? "ok" : read(directory / ("hypr-" + std::string(argv[argc - 1])))) << '\n';
+    } else if (name == "kdotool" && fs::exists(directory / ("kdo-" + command + "-" + argv[argc - 1]))) {
+        std::cout << read(directory / ("kdo-" + command + "-" + argv[argc - 1])) << '\n';
+    } else if (name == "busctl" && std::string(argv[argc - 1]) == "desktops") {
+        std::cout << read(directory / "kde-desktops") << '\n';
     } else if (name == "kdotool") {
         std::cout << read(directory / ("kdo-" + command)) << '\n';
     } else if (name == "wl-copy") {
@@ -105,6 +110,7 @@ public:
         write(directory / "hidden", "0x111\n0x222");
         fs::remove(directory / "switch-focus");
         fs::remove(directory / "bspc-unchanged");
+        fs::remove(directory / "bspc-dead");
         for (const auto* name : {"WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP"}) unsetenv(name);
     }
 
@@ -258,7 +264,11 @@ void otherWindowManagerTests(Fixture& fixture) {
     expect(fixture.called("bspc|desktop|focused|-l|monocle"), "bspc has nothing to change");
     fixture.reset();
     write(fixture.directory / "prop-_NET_SUPPORTING_WM_CHECK", "_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x99");
-    write(fixture.directory / "_NET_WM_NAME-0x99", "_NET_WM_NAME(UTF8_STRING) = \"Openbox\"");
+    write(fixture.directory / "_NET_WM_NAME-0x99", "_NET_WM_NAME(UTF8_STRING) = \"LG3D\"");
+    LMDesktop::windowClose();
+    expect(fixture.called("bspc|node|focused|-c"), "bspwm with another name for Java programs");
+    fixture.reset();
+    write(fixture.directory / "bspc-dead", "yes");
     write(fixture.directory / "prop-_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0xb1, 0xb2, 0xb3");
     write(fixture.directory / "prop-_NET_CURRENT_DESKTOP", "_NET_CURRENT_DESKTOP(CARDINAL) = 0");
     for (const std::string id : {"0xb1", "0xb2", "0xb3"}) {
@@ -276,7 +286,7 @@ void otherWindowManagerTests(Fixture& fixture) {
                                    "xdotool|windowactivate|--sync|0xb1"}) {
         expect(fixture.called(call), "other window managers: " + call);
     }
-    expect(!fixture.called("bspc|"), "bspc is not used outside bspwm");
+    expect(read(fixture.directory / "calls").find("bspc|node") == std::string::npos, "bspc is not used outside bspwm");
 }
 
 void swayTests(Fixture& fixture) {
@@ -361,6 +371,18 @@ void plasmaAndGnomeTests(Fixture& fixture) {
     write(fixture.directory / "kdo-search", id);
     write(fixture.directory / "kdo-getwindowclassname", "org.mozilla.firefox");
     expect(LMDesktop::activeWindow() == id && LMDesktop::browserWindow() == id, "KDE: windows");
+    const std::string other = "{0a1b2c3d-0000-1111-2222-333344446666}";
+    const std::string everywhere = "{0a1b2c3d-0000-1111-2222-333344447777}";
+    write(fixture.directory / "kde-desktops", R"x({"type":"a(uss)","data":[[0,"a","Main"],[1,"b","Web"]]})x");
+    write(fixture.directory / "kdo-search", id + "\n" + other);
+    write(fixture.directory / "kdo-get_desktop", "1");
+    write(fixture.directory / ("kdo-get_desktop_for_window-" + id), "1");
+    write(fixture.directory / ("kdo-get_desktop_for_window-" + other), "2");
+    expect(LMDesktop::browserWindow() == id, "KDE: browser on the current desktop");
+    expect(LMDesktop::browserWindow("Web") == id && LMDesktop::browserWindow("Main") == other, "KDE: ignored desktop");
+    write(fixture.directory / "kdo-search", other + "\n" + everywhere);
+    write(fixture.directory / ("kdo-get_desktop_for_window-" + everywhere), "undefined");
+    expect(LMDesktop::browserWindow("Main") == everywhere, "KDE: window on all desktops");
     LMDesktop::key("ctrl+shift+t", id);
     LMDesktop::windowMaximize();
     expect(fixture.called("ydotool|key|29:1|42:1|20:1|20:0|42:0|29:0"), "KDE: key");

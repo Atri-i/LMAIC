@@ -63,7 +63,7 @@ All functions are static.
 |---|---|
 | `activeWindow()` | Id of the active window |
 | `browserName(window)` | `firefox`, `firefox-esr`, `chromium`, `google-chrome`, `brave-browser` or `microsoft-edge`. An empty string for any other window |
-| `browserWindow(ignoredDesktop)` | The topmost browser window, first on the current desktop, then on others. Empty if there is none. On Linux a desktop with the name `ignoredDesktop` is skipped |
+| `browserWindow(ignoredDesktop)` | The topmost browser window, first on the current desktop, then on others. Empty if there is none. On Linux a desktop with the name `ignoredDesktop` is skipped; in KDE on Wayland a window shown on all desktops is never skipped |
 | `activateWindow(window)` | Switch to a window, waits up to 2 seconds |
 | `key(shortcut)` | Press a combination, for example `"ctrl+shift+t"` |
 | `key(shortcut, expectedWindow)` | The same, but only if that window is still active |
