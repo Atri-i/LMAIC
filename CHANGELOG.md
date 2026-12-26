@@ -18,6 +18,21 @@
 - In bspwm `windowMaximize`, `windowFloat` and `restoreWindow` no longer fail when there is nothing to change.
 - LMAIC builds with the MinGW-w64 of Ubuntu 24.04 again.
 
+**Fixed after a full check of all modules**
+- `LMAudioPlayer` with PulseAudio: `waitIdle()` could wait 30 seconds after the end of the sound.
+- `LMImage::savePng` and `saveJpeg` return `false` when the disk is full; before, a small picture was reported as saved.
+- `LMEventLoop::current()` no longer returns a destroyed loop when loops on one thread end in another order than they began.
+- `LMHotkey` on X11: removing one of two names of the same key, such as `1` and `exclam`, no longer switches the other one off.
+- `LMProcess` on Linux: if `env` has the same name twice, the last value wins, as on Windows.
+- `LMHttp` on Windows follows every redirect that has an address, for example 300, as on Linux.
+- `LMString::toUtf32` no longer drops the text after a broken character near the end.
+- `LMHotkey` in sway: a held key no longer calls the handler again after `stop()` and `start()` in it, and a release that sway did not report comes before the next press.
+- `LMDesktop` in KDE on Wayland: `browserWindow` skips `ignoredDesktop`; bspwm is found even if `wmname` gave it another name.
+- `LMJson` keeps the sign of `-0.0` when it is written and read again.
+- `LMBootScreen` accepts any `time`, for example seconds since 1970, and NaN.
+- `LMSpeech` gives valid UTF-8 even for a broken `\u` pair, and `LMAudioClip::tone` gives silence for a frequency that is not a number.
+- The log file is no longer passed on to programs that your program starts.
+
 ## 0.2.1 (2026-12-26)
 
 This version fixes the bugs that were found in 0.2.0. Please update: some of them could crash a program.
