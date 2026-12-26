@@ -78,8 +78,9 @@ struct LMJsonConv<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T
             constexpr double lowest = static_cast<double>(std::numeric_limits<T>::min());
             constexpr double end = static_cast<double>(std::numeric_limits<T>::max() / 2 + 1) * 2;
             const double value = std::trunc(j.asNumber());
-            if (!(value >= lowest && value < end)) throw LMJsonError("number out of range");
-            out = static_cast<T>(value);
+            const bool rounded = std::is_unsigned_v<T> && sizeof(T) == sizeof(uint64_t) && value == end;
+            if (!(value >= lowest && value < end) && !rounded) throw LMJsonError("number out of range");
+            out = rounded ? std::numeric_limits<T>::max() : static_cast<T>(value);
         }
     }
 };

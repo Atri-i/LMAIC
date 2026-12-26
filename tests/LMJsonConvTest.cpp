@@ -66,7 +66,9 @@ void integerRange() {
     expect(fromLMJson<int>(2.9) == 2 && fromLMJson<int>(-2.9) == -2, "fraction is cut off");
     expect(fromLMJson<std::uint8_t>(255.9) == 255 && refuses<std::uint8_t>(256.0) && fromLMJson<std::uint8_t>(-0.9) == 0 && refuses<std::uint8_t>(-1.0), "double into uint8_t");
     expect(refuses<std::int64_t>(9223372036854775808.0) && fromLMJson<std::int64_t>(-9223372036854775808.0) == min64, "double into int64_t");
-    expect(fromLMJson<std::uint64_t>(9223372036854775808.0) == std::uint64_t{1} << 63 && refuses<std::uint64_t>(18446744073709551616.0), "double into uint64_t");
+    expect(fromLMJson<std::uint64_t>(9223372036854775808.0) == std::uint64_t{1} << 63 && refuses<std::uint64_t>(18446744073709555712.0), "double into uint64_t");
+    constexpr auto maxU64 = std::numeric_limits<std::uint64_t>::max();
+    expect(fromLMJson<std::uint64_t>(LMJson::parse(toLMJson(maxU64).dump())) == maxU64, "largest uint64_t round trip");
     expect(refuses<int>(std::numeric_limits<double>::infinity()) && refuses<int>(std::numeric_limits<double>::quiet_NaN()) && refuses<long long>(1e300), "not a number into int");
     expect(refuses<std::vector<std::uint8_t>>(LMJson::parse("[1,300]")), "range inside a vector");
 }
