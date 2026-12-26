@@ -5,12 +5,16 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -93,6 +97,113 @@ void sendAll(lmtest::Socket client, const std::string& data) {
 std::string httpResponse(int status, const std::string& body) {
     return "HTTP/1.1 " + std::to_string(status) + " X\r\nContent-Length: " + std::to_string(body.size()) +
            "\r\nConnection: close\r\n\r\n" + body;
+}
+
+class PathServer {
+public:
+    using Handler = std::function<void(lmtest::Socket client, const std::string& request)>;
+
+    explicit PathServer(Handler handler) : mHandler(std::move(handler)) {
+        lmtest::initSockets();
+        mSocket = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t length = sizeof(address);
+        bind(mSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        getsockname(mSocket, reinterpret_cast<sockaddr*>(&address), &length);
+        mPort = ntohs(address.sin_port);
+        listen(mSocket, 16);
+        mThread = std::thread([this] {
+            while (true) {
+                const lmtest::Socket client = accept(mSocket, nullptr, nullptr);
+                if (client == lmtest::kNoSocket) return;
+                std::lock_guard lock(mMutex);
+                mClients.push_back(client);
+                mWorkers.emplace_back([this, client] { serve(client); });
+            }
+        });
+    }
+
+    PathServer(const PathServer&) = delete;
+    PathServer& operator=(const PathServer&) = delete;
+
+    ~PathServer() {
+        lmtest::stopSocket(mSocket);
+        mThread.join();
+        for (const auto client : mClients) lmtest::stopSocket(client);
+        for (auto& worker : mWorkers) worker.join();
+    }
+
+    [[nodiscard]] std::string address() const { return "127.0.0.1:" + std::to_string(mPort); }
+    [[nodiscard]] std::string url(std::string_view path = "/") const { return "http://" + address() + std::string(path); }
+
+    [[nodiscard]] std::vector<std::string> requests() const {
+        std::lock_guard lock(mMutex);
+        return mRequests;
+    }
+
+    [[nodiscard]] std::string request(std::string_view path) const {
+        for (const auto& request : requests()) {
+            if (request.find(" " + std::string(path) + " ") < request.find("\r\n")) return request;
+        }
+        return {};
+    }
+
+private:
+    void serve(lmtest::Socket client) {
+        std::string data;
+        char buffer[4096];
+        while (true) {
+            const auto headerEnd = data.find("\r\n\r\n");
+            if (headerEnd != std::string::npos) {
+                const auto lengthAt = data.find("Content-Length: ");
+                const std::size_t body = lengthAt < headerEnd ? std::stoul(data.substr(lengthAt + 16)) : 0;
+                const std::size_t whole = headerEnd + 4 + body;
+                if (data.size() >= whole) {
+                    const std::string request = data.substr(0, whole);
+                    data.erase(0, whole);
+                    {
+                        std::lock_guard lock(mMutex);
+                        mRequests.push_back(request);
+                    }
+                    mHandler(client, request);
+                    continue;
+                }
+            }
+            const auto received = recv(client, buffer, sizeof(buffer), 0);
+            if (received <= 0) return;
+            data.append(buffer, static_cast<std::size_t>(received));
+        }
+    }
+
+    Handler mHandler;
+    lmtest::Socket mSocket = lmtest::kNoSocket;
+    int mPort = 0;
+    mutable std::mutex mMutex;
+    std::vector<std::string> mRequests{};
+    std::vector<lmtest::Socket> mClients{};
+    std::vector<std::thread> mWorkers{};
+    std::thread mThread;
+};
+
+std::string moved(int status, const std::string& location, const std::string& body = {}) {
+    return "HTTP/1.1 " + std::to_string(status) + " X\r\nLocation: " + location + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+}
+
+std::string page(const std::string& body) {
+    return "HTTP/1.1 200 X\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+}
+
+bool has(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
+
+std::string errorOf(const LMHttpRequest& request) {
+    try {
+        static_cast<void>(LMHttp::perform(request));
+    } catch (const LMHttpError& error) {
+        return error.what();
+    }
+    return {};
 }
 
 void getReturnsBodyAndStatus() {
@@ -342,9 +453,163 @@ void cancelInterruptsSilentServer() {
     expect(took < std::chrono::milliseconds(1700), "cancel does not wait for the server");
 }
 
+void privateHeadersStayAtHome() {
+    std::string home;
+    PathServer other([&](lmtest::Socket client, const std::string&) { sendAll(client, moved(302, home + "/back")); });
+    PathServer first([&](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /start ")) sendAll(client, moved(302, "/same"));
+        else if (request.starts_with("GET /same ")) sendAll(client, moved(302, other.url("/other")));
+        else sendAll(client, page("home"));
+    });
+    home = first.url("");
+    const auto response = LMHttp::perform({
+        .url = first.url("/start"),
+        .headers = {"X-Api-Key: secret1", "authorization: secret2", "Cookie: secret3", "Accept: text/x-moon", "User-Agent: Luna/1.0", "Range: bytes=0-99",
+                    "Accept-Language: ru\r\nX-Hidden: secret4"},
+    });
+    expect(response.body == "home", "redirect to another origin and back");
+    const auto same = first.request("/same");
+    expect(has(same, "secret1") && has(same, "secret2") && has(same, "secret3"), "headers kept inside one origin");
+    for (const auto& request : {other.request("/other"), first.request("/back")}) {
+        expect(!request.empty() && !has(request, "secret"), "private headers dropped after another origin: " + request);
+        expect(has(request, "Accept: text/x-moon\r\n") && has(request, "User-Agent: Luna/1.0\r\n") && has(request, "Range: bytes=0-99\r\n"),
+               "harmless headers kept: " + request);
+    }
+}
+
+void redirectsKeepBody() {
+    PathServer other([](lmtest::Socket client, const std::string&) { sendAll(client, page("stored")); });
+    PathServer first([&](lmtest::Socket client, const std::string& request) {
+        sendAll(client, moved(request.starts_with("POST /form ") ? 307 : 308, other.url(request.starts_with("POST /form ") ? "/form2" : "/json2")));
+    });
+    const auto json = LMHttp::perform({
+        .url = first.url("/json"),
+        .method = LMHttpMethod::Post,
+        .headers = {"Content-Type: application/json", "X-Api-Key: secret"},
+        .body = "{\"a\":1}",
+    });
+    const auto sent = other.request("/json2");
+    expect(json.body == "stored" && sent.starts_with("POST ") && sent.ends_with("{\"a\":1}"), "308 keeps method and body");
+    expect(has(sent, "Content-Type: application/json\r\n") && !has(sent, "secret"), "308 keeps only the type of the body");
+    const auto form = LMHttp::perform({.url = first.url("/form"), .headers = {"X-Api-Key: secret"}, .form = {{.name = "part", .value = "moonlight"}}});
+    const auto resent = other.request("/form2");
+    expect(form.body == "stored" && resent.starts_with("POST ") && has(resent, "multipart/form-data; boundary=") && has(resent, "moonlight"), "307 sends the form again");
+    expect(!has(resent, "secret"), "307 drops private headers");
+}
+
+void redirectBecomesGet() {
+    PathServer server([](lmtest::Socket client, const std::string& request) {
+        sendAll(client, request.starts_with("POST /form ") || request.starts_with("POST /json ") ? moved(303, "/done") : page("done"));
+    });
+    static_cast<void>(LMHttp::perform({.url = server.url("/json"), .method = LMHttpMethod::Post, .headers = {"Content-Type: application/json", "X-Api-Key: kept"}, .body = "{}"}));
+    static_cast<void>(LMHttp::perform({.url = server.url("/form"), .form = {{.name = "part", .value = "moonlight"}}}));
+    const auto requests = server.requests();
+    expect(requests.size() == 4, "two redirects, four requests");
+    for (const auto& request : requests) {
+        if (request.starts_with("GET /done ")) expect(!has(request, "Content-") && request.ends_with("\r\n\r\n"), "GET after a redirect has no body: " + request);
+    }
+    expect(requests.size() > 1 && has(requests[1], "X-Api-Key: kept"), "GET after a redirect keeps other headers");
+}
+
+void redirectBodyIsHidden() {
+    PathServer server([](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /sized ")) sendAll(client, moved(302, "/page", "old page"));
+        else if (request.starts_with("GET /chunked ")) sendAll(client, "HTTP/1.1 302 X\r\nLocation: /page\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nold\r\n0\r\n\r\n");
+        else if (request.starts_with("GET /endless ")) sendAll(client, "HTTP/1.1 302 X\r\nLocation: /page\r\nConnection: close\r\n\r\nold page");
+        else if (request.starts_with("GET /cut ")) sendAll(client, "HTTP/1.1 302 X\r\nLocation: /page\r\nConnection: close\r\nContent-Length: 99\r\n\r\nold");
+        else sendAll(client, page("new"));
+    });
+    for (const char* path : {"/sized", "/chunked", "/endless", "/cut"}) {
+        std::string streamed;
+        const auto plain = LMHttp::perform({.url = server.url(path), .timeout = std::chrono::seconds(5)});
+        const auto stream = LMHttp::perform({.url = server.url(path), .timeout = std::chrono::seconds(5), .onData = [&](std::string_view piece) { streamed += piece; }});
+        expect(plain.status == 200 && plain.body == "new", std::string("redirect body not in the response: ") + path);
+        expect(stream.status == 200 && stream.body.empty() && streamed == "new", std::string("redirect body not in onData: ") + path);
+    }
+}
+
+void redirectLimit() {
+    PathServer server([](lmtest::Socket client, const std::string& request) {
+        const int left = std::stoi(request.substr(5));
+        sendAll(client, left > 0 ? moved(302, "/" + std::to_string(left - 1)) : page("end"));
+    });
+    expect(LMHttp::perform({.url = server.url("/30")}).body == "end", "30 redirects followed");
+    const auto before = server.requests().size();
+    expect(errorOf({.url = server.url("/90")}) == "Maximum (30) redirects followed", "31st redirect refused");
+    expect(server.requests().size() - before == 31, "nothing sent after the limit");
+}
+
+void limitsCoverAllRedirects() {
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
+    std::atomic_int hops{0};
+    PathServer server([&](lmtest::Socket client, const std::string& request) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        if (++hops == 3 && request.starts_with("GET /cancel")) cancelled->store(true);
+        sendAll(client, moved(302, request.starts_with("GET /cancel") ? "/cancel" : "/slow"));
+    });
+    const auto start = std::chrono::steady_clock::now();
+    expect(!errorOf({.url = server.url("/slow"), .timeout = std::chrono::seconds(1)}).empty(), "timeout during redirects throws");
+    const auto took = std::chrono::steady_clock::now() - start;
+    expect(took > std::chrono::milliseconds(800) && took < std::chrono::seconds(2), "timeout covers the whole chain");
+    hops = 0;
+    expect(errorOf({.url = server.url("/cancel"), .cancelled = cancelled}) == "request cancelled", "cancel during redirects");
+    expect(hops <= 4, "no more redirects after cancelling");
+}
+
+void onlyHttpAddresses() {
+    const auto file = std::filesystem::temp_directory_path() / ("lmhttp-" + std::to_string(lmtest::processId()) + ".txt");
+    std::ofstream(file) << "private";
+    const std::string fileUrl = "file://" + std::string(file.generic_string().starts_with('/') ? "" : "/") + file.generic_string();
+    PathServer server([&](lmtest::Socket client, const std::string& request) {
+        sendAll(client, request.starts_with("GET /file ") ? moved(302, fileUrl) : request.starts_with("GET /ftp ") ? moved(302, "ftp://127.0.0.1:9/x") : page("ok"));
+    });
+    expect(has(errorOf({.url = fileUrl}), "only http and https URLs are supported, not file"), "file address refused");
+    expect(has(errorOf({.url = "FTP://127.0.0.1:9/x"}), "only http and https URLs are supported, not ftp"), "ftp address refused");
+    expect(has(errorOf({.url = "gopher://127.0.0.1:9/x"}), "only http and https URLs are supported, not gopher"), "gopher address refused");
+    expect(has(errorOf({.url = server.url("/file")}), "only http and https URLs are supported, not file"), "redirect to a file refused");
+    expect(has(errorOf({.url = server.url("/ftp")}), "only http and https URLs are supported, not ftp"), "redirect to ftp refused");
+    expect(!errorOf({.url = ""}).empty() && !errorOf({.url = "http://"}).empty(), "empty address refused");
+    expect(LMHttp::perform({.url = server.address() + "/?next=file://x"}).body == "ok", "address without http://");
+    expect(LMHttp::perform({.url = "HTTP://" + server.address() + "/"}).body == "ok", "scheme in capitals");
+    std::filesystem::remove(file);
+}
+
+#ifndef _WIN32
+void urlPasswordStaysAtHome() {
+    std::string home, back;
+    PathServer other([&](lmtest::Socket client, const std::string&) { sendAll(client, moved(302, back)); });
+    PathServer first([&](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /start ")) sendAll(client, moved(302, "relative"));
+        else if (request.starts_with("GET /relative ")) sendAll(client, moved(302, home + "/absolute"));
+        else if (request.starts_with("GET /absolute ")) sendAll(client, moved(302, "//" + other.address() + "/other"));
+        else sendAll(client, page("home"));
+    });
+    home = first.url("");
+    back = "http://moon:secret@" + first.address() + "/back";
+    const auto response = LMHttp::perform({.url = "http://luna:p%40ss@" + first.address() + "/start"});
+    expect(response.body == "home", "redirects with a password in the address");
+    for (const char* path : {"/start", "/relative"}) {
+        expect(has(first.request(path), "Authorization: Basic bHVuYTpwQHNz\r\n"), std::string("password sent to its own origin: ") + path);
+    }
+    for (const auto& request : {other.request("/other"), first.request("/back")}) {
+        expect(!request.empty() && !has(request, "Authorization") && !has(request, "luna"), "password not sent after another origin: " + request);
+    }
+}
+#endif
+
 }
 
 int main() {
+    privateHeadersStayAtHome();
+    redirectsKeepBody();
+    redirectBecomesGet();
+    redirectBodyIsHidden();
+    redirectLimit();
+    limitsCoverAllRedirects();
+    onlyHttpAddresses();
+#ifndef _WIN32
+    urlPasswordStaysAtHome();
+#endif
     redirectsFollowed();
     redirectsRefused();
     relativeRedirects();

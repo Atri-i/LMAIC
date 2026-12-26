@@ -1,6 +1,7 @@
 // LMAIC framework
 #include "LMAIC/LMHttp.h"
 
+#include "../LMHttpRedirect.h"
 #include "LMWindows.h"
 
 #include <winhttp.h>
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <optional>
 #include <utility>
 
@@ -26,9 +26,9 @@ using lmaic::windows::narrow;
 using lmaic::windows::widen;
 using Clock = std::chrono::steady_clock;
 
-constexpr int kMaxRedirects = 30;
 constexpr DWORD kConnectTimeoutMs = 300000;
 constexpr DWORD kCancelCheckMs = 50;
+constexpr std::chrono::hours kLongestTimeout{24 * 365};
 
 [[noreturn]] void fail(DWORD code) { throw LMHttpError(lmaic::windows::errorText(code, L"winhttp.dll")); }
 
@@ -84,7 +84,9 @@ std::wstring percentEncoded(std::wstring_view text) {
 }
 
 Address parseUrl(std::wstring url) {
-    if (url.find(L"://") == std::wstring::npos) url.insert(0, L"http://");
+    const std::string text = narrow(url);
+    if (const auto scheme = lmaic::http::schemeOf(text); scheme.empty()) url.insert(0, L"http://");
+    else lmaic::http::checkScheme(scheme);
     url.resize(std::min(url.find(L'#'), url.size()));
     URL_COMPONENTSW parts{};
     parts.dwStructSize = sizeof(parts);
@@ -129,18 +131,9 @@ std::wstring combined(const Address& base, std::wstring_view location) {
     return origin + clean + joined.substr(query);
 }
 
-bool isHeader(std::string_view header, std::string_view name) noexcept {
-    return header.size() > name.size() && header[name.size()] == ':' &&
-           std::equal(name.begin(), name.end(), header.begin(), [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
-}
-
-void eraseHeader(std::vector<std::string>& headers, std::string_view name) {
-    std::erase_if(headers, [&](const auto& header) { return isHeader(header, name); });
-}
-
-void defaultHeader(std::vector<std::string>& headers, std::string_view name, std::string_view value) {
-    if (std::ranges::any_of(headers, [&](const auto& header) { return isHeader(header, name); })) return;
-    headers.push_back(std::string(name) + ": " + std::string(value));
+void defaultHeader(std::vector<std::string>& headers, const std::string& name, const std::string& value) {
+    if (std::ranges::any_of(headers, [&](const auto& header) { return lmaic::http::headerName(header) == LMString::lower(name); })) return;
+    headers.push_back(name + ": " + value);
 }
 
 std::string escapedQuotes(std::string_view text) {
@@ -177,7 +170,7 @@ std::string makeBoundary() {
 class Control final {
 public:
     explicit Control(const LMHttpRequest& request) : mCancelled(request.cancelled) {
-        if (request.timeout.count() > 0) mDeadline = Clock::now() + request.timeout;
+        if (request.timeout.count() > 0 && request.timeout <= kLongestTimeout) mDeadline = Clock::now() + request.timeout;
     }
 
     void wait(HANDLE event) const {
@@ -328,7 +321,7 @@ LMHttpResponse LMHttp::perform(const LMHttpRequest& request) {
     if (!request.form.empty()) {
         const std::string boundary = makeBoundary();
         multipart = multipartBody(request.form, boundary);
-        eraseHeader(headers, "Content-Type");
+        std::erase_if(headers, [](const auto& header) { return lmaic::http::headerName(header) == "content-type"; });
         headers.push_back("Content-Type: multipart/form-data; boundary=" + boundary);
     } else if (post) {
         defaultHeader(headers, "Content-Type", "application/x-www-form-urlencoded");
@@ -338,20 +331,16 @@ LMHttpResponse LMHttp::perform(const LMHttpRequest& request) {
     if (body.size() >= 0xFFFFFFFFu) throw LMHttpError("request body is too large");
 
     Address address = parseUrl(widen(request.url));
-    for (int hop = 0; hop <= kMaxRedirects; ++hop) {
+    for (int hop = 0; hop <= lmaic::http::kMaxRedirects; ++hop) {
         Exchange exchange(control, address, post, headers, body);
         const DWORD status = exchange.number(WINHTTP_QUERY_STATUS_CODE);
         if (request.redirects && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)) {
             if (const auto location = exchange.text(WINHTTP_QUERY_LOCATION); !location.empty()) {
                 Address next = parseUrl(combined(address, location));
-                if (!next.sameOrigin(address)) {
-                    eraseHeader(headers, "Authorization");
-                    eraseHeader(headers, "Cookie");
-                    eraseHeader(headers, "Host");
-                }
+                if (!next.sameOrigin(address)) lmaic::http::dropPrivateHeaders(headers);
                 if (status <= 303 && post) {
                     post = false;
-                    eraseHeader(headers, "Content-Type");
+                    lmaic::http::dropBodyHeaders(headers);
                 }
                 address = std::move(next);
                 continue;
@@ -380,6 +369,6 @@ LMHttpResponse LMHttp::perform(const LMHttpRequest& request) {
         }
         return response;
     }
-    throw LMHttpError("Maximum (" + std::to_string(kMaxRedirects) + ") redirects followed");
+    lmaic::http::failRedirects();
 }
 // LMAIC framework

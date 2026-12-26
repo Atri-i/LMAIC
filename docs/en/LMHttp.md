@@ -95,7 +95,7 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 | `headers` | lines like `"Name: value"` | none |
 | `body` | the body of a POST request | empty |
 | `form` | parts of a `multipart/form-data` form | none |
-| `timeout` | limit for the whole request, in whole seconds; `0` means no limit | `0` |
+| `timeout` | limit for the whole request with all redirects, in whole seconds; `0` means no limit | `0` |
 | `onData` | called for each received piece | none |
 | `cancelled` | a flag that stops the request | none |
 | `redirects` | follow redirects | `true` |
@@ -115,8 +115,14 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 - No `User-Agent` is sent unless you add it, and some sites refuse such requests.
 - There is no total time limit by default. Only connecting is limited, to 300 seconds. Set `timeout` for anything that
   must not hang.
-- After a redirect with status 301, 302 or 303 a POST becomes a GET. When a redirect leads to another host, `Authorization` and `Cookie`
-  are removed, but **other headers, such as `X-Api-Key`, are still sent**. For requests with such keys set `redirects = false`.
+- After a redirect with status 301, 302 or 303 a POST becomes a GET, and the headers that describe the body are removed. After 307
+  and 308 the method and the body stay the same. At most 30 redirects are followed.
+- When a redirect leads to another origin, that is, to another scheme, host or port, **only harmless headers go there**: `Accept…`,
+  `User-Agent`, `Range`, `If-…`, `Cache-Control`, `Pragma`, `Expect`, `Content-Type`, `Content-Encoding` and `Content-Language`.
+  Everything else, such as `Authorization`, `Cookie` or `X-Api-Key`, is removed and does not come back, even if a later redirect returns
+  to the first address. A password in the address is not passed on either.
+- With 307 and 308 the **body** goes to the new address too. If it holds secrets, set `redirects = false`.
+- Only `http` and `https` addresses are accepted, also in redirects. An address without `http://` is taken as `http`.
 - Certificates are always checked; there is no switch to turn that off and no option for your own certificate list.
 - Not available: other methods (PUT, DELETE and so on), response headers, cookie storage, automatic decompression, upload from a file on disk.
 
@@ -139,10 +145,7 @@ time. In a program with an event loop, move the call to a thread pool with `LMRu
 | | Linux | Windows |
 |---|---|---|
 | Engine | libcurl, linked at build time | WinHTTP, part of the system |
-| Address types | whatever your libcurl supports, `file://` included | only `http` and `https` |
 | `user:password@` in the address | works | `LMHttpError`; use an `Authorization` header |
 | Reaction to `cancelled` | up to about a second if the server is silent | checked every 50 ms |
 | Proxy | variables such as `https_proxy` | system settings |
 | Certificates | the list libcurl was set up with | the Windows store |
-
-If an address comes from outside your program, check that it starts with `http://` or `https://` before you call `perform`.
