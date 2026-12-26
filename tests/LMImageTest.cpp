@@ -1,11 +1,35 @@
 // LMAIC framework
 #include <LMAIC/LMImage.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <new>
+#include <stdexcept>
 #include <string>
 
 namespace {
+
+std::size_t gLargestAllocation = std::numeric_limits<std::size_t>::max();
+
+}
+
+void* operator new(std::size_t size) {
+    if (size <= gLargestAllocation) {
+        if (void* memory = std::malloc(size ? size : 1)) return memory;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept { std::free(memory); }
+
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+
+namespace {
+
+using namespace std::string_literals;
 
 int gFailures = 0;
 
@@ -90,10 +114,170 @@ void filesAndGarbage() {
     expect(LMImage().encodePng().empty(), "empty image encodes to nothing");
 }
 
+template <typename Action>
+bool outOfRange(Action action) {
+    try {
+        action();
+    } catch (const std::out_of_range&) {
+        return true;
+    }
+    return false;
+}
+
+void pixelChecksBothSides() {
+    auto image = gradient();
+    expect(outOfRange([&] { (void)image.pixel(4, 0); }), "pixel right of the picture throws");
+    expect(outOfRange([&] { (void)image.pixel(0, 2); }), "pixel below the picture throws");
+    expect(outOfRange([&] { image.setPixel(4, 0, 1); }), "setPixel right of the picture throws");
+    expect(outOfRange([&] { image.setPixel(0, 2, 1); }), "setPixel below the picture throws");
+    expect(outOfRange([] { (void)LMImage().pixel(0, 0); }), "pixel of an empty picture throws");
+    expect(image.pixel(0, 1) == gradient().pixel(0, 1), "a refused setPixel changes nothing");
+}
+
+std::string number(uint32_t value, int size, bool little) {
+    std::string out;
+    for (int i = 0; i < size; ++i) out += static_cast<char>(value >> 8 * (little ? i : size - 1 - i));
+    return out;
+}
+
+std::string tgaHeader(uint32_t width, uint32_t height, char type) {
+    return "\0\0"s + type + std::string(9, '\0') + number(width, 2, true) + number(height, 2, true) + "\x08\x20"s;
+}
+
+std::string greyTga(uint32_t width, uint32_t height) {
+    std::string out = tgaHeader(width, height, 11);
+    for (uint64_t left = uint64_t{width} * height; left > 0;) {
+        const auto run = std::min<uint64_t>(left, 128);
+        out += static_cast<char>(0x7F + run);
+        out += '\x55';
+        left -= run;
+    }
+    return out;
+}
+
+void sizeIsLimited() {
+    expect(!LMImage::decode(greyTga(9000, 9000)), "81 megapixels are refused by default");
+    expect(!LMImage::decode(tgaHeader(60000, 60000, 2)), "huge declared size is refused");
+    const auto png = gradient().encodePng();
+    expect(!LMImage::decode(png, 7), "own limit refuses");
+    expect(LMImage::decode(png, 8).has_value(), "own limit is inclusive");
+    expect(!LMImage::decode(png, 0), "limit 0 refuses everything");
+    const auto grey = LMImage::decode(greyTga(300, 200));
+    expect(grey && grey->width() == 300 && grey->pixel(299, 199) == 0x555555FFu, "compressed tga decodes");
+    if constexpr (sizeof(std::size_t) > 4) {
+        const auto wrapped = static_cast<std::size_t>((uint64_t{1} << 32) + png.size());
+        expect(!LMImage::decode(std::string_view(png.data(), wrapped)), "more than 2 GB of input is refused");
+    }
+}
+
+void lackOfMemoryIsNullopt() {
+    const auto png = LMImage(200, 200).encodePng();
+    const auto jpg = LMImage(200, 200).encodeJpeg();
+    for (const auto& file : {png, jpg}) {
+        bool threw = false;
+        bool decoded = false;
+        gLargestAllocation = 100000;
+        try {
+            decoded = LMImage::decode(file).has_value();
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        gLargestAllocation = std::numeric_limits<std::size_t>::max();
+        expect(!threw && !decoded, "lack of memory gives nullopt");
+    }
+}
+
+std::string bmpHeader(uint32_t width, uint32_t height) {
+    return "BM"s + number(54 + 16, 4, true) + number(0, 4, true) + number(54, 4, true) + number(40, 4, true) + number(width, 4, true) +
+           number(height, 4, true) + number(1, 2, true) + number(24, 2, true) + std::string(24, '\0');
+}
+
+void topDownBmp() {
+    const auto rows = "\x01\x02\x03\x04\x05\x06\0\0\x07\x08\x09\x0A\x0B\x0C\0\0"s;
+    const auto down = LMImage::decode(bmpHeader(2, static_cast<uint32_t>(-2)) + rows);
+    expect(down && down->height() == 2 && down->pixel(0, 0) == 0x030201FFu, "bmp stored from the top");
+    const auto up = LMImage::decode(bmpHeader(2, 2) + rows);
+    expect(up && up->pixel(0, 1) == 0x030201FFu, "bmp stored from the bottom");
+}
+
+void damagedFilesAreSafe() {
+    const auto deep = LMImage::decode("P5 2 2 65535\n\x10\x20\x30\x40\x50\x60\x70\x80"s);
+    expect(deep && deep->pixel(0, 0) == 0x101010FFu && deep->pixel(1, 1) == 0x707070FFu, "16-bit pgm keeps the high byte");
+    expect(!LMImage::decode("P6 64 64 65535\n\x10\x20"s), "cut 16-bit ppm is refused");
+    const auto table = '\0' + std::string(16, '\xFF') + std::string(255 * 16, '\1');
+    expect(!LMImage::decode("\xFF\xD8\xFF\xC4"s + number(static_cast<uint32_t>(table.size() + 2), 2, false) + table), "oversized huffman table is refused");
+}
+
+std::string exif(uint32_t orientation, bool little, uint32_t type = 3, uint32_t entries = 2, uint32_t offset = 8) {
+    const auto entry = [&](uint32_t tag, uint32_t value) {
+        return number(tag, 2, little) + number(type, 2, little) + number(1, 4, little) + number(value, 2, little) + number(0, 2, little);
+    };
+    return (little ? "II*\0"s : "MM\0*"s) + number(offset, 4, little) + number(entries, 2, little) + entry(0x0100, 77) +
+           entry(0x0112, orientation) + number(0, 4, little);
+}
+
+std::string withExif(const std::string& jpg, const std::string& tiff) {
+    return jpg.substr(0, 2) + "\xFF\xE1"s + number(static_cast<uint32_t>(tiff.size() + 8), 2, false) + "Exif\0\0"s + tiff + jpg.substr(2);
+}
+
+std::string corners(const std::optional<LMImage>& image) {
+    if (!image || image->empty()) return "none";
+    std::string out = std::to_string(image->width()) + "x" + std::to_string(image->height()) + " ";
+    const auto right = image->width() - 1;
+    const auto bottom = image->height() - 1;
+    for (const auto pixel : {image->pixel(0, 0), image->pixel(right, 0), image->pixel(0, bottom), image->pixel(right, bottom)}) {
+        const bool red = (pixel >> 24) > 128;
+        const bool green = ((pixel >> 16) & 0xFF) > 128;
+        out += red ? (green ? 'Y' : 'R') : (green ? 'G' : 'B');
+    }
+    return out;
+}
+
+void cameraRotation() {
+    LMImage image(32, 16);
+    for (uint32_t y = 0; y < 16; ++y) {
+        for (uint32_t x = 0; x < 32; ++x) {
+            const bool right = x >= 16;
+            const bool bottom = y >= 8;
+            image.setPixel(x, y, bottom ? (right ? 0xFFFF00FFu : 0x0000FFFFu) : (right ? 0x00FF00FFu : 0xFF0000FFu));
+        }
+    }
+    const auto jpg = image.encodeJpeg(95);
+    const std::string expected[] = {"32x16 RGBY", "32x16 GRYB", "32x16 YBGR", "32x16 BYRG",
+                                    "16x32 RBGY", "16x32 BRYG", "16x32 YGBR", "16x32 GYRB"};
+    expect(corners(LMImage::decode(jpg)) == expected[0], "jpeg without exif");
+    for (uint32_t orientation = 1; orientation <= 8; ++orientation) {
+        for (const bool little : {true, false}) {
+            const auto got = corners(LMImage::decode(withExif(jpg, exif(orientation, little))));
+            expect(got == expected[orientation - 1], "exif orientation " + std::to_string(orientation) + ": " + got);
+        }
+    }
+    const auto plain = [&](const std::string& tiff) { return corners(LMImage::decode(withExif(jpg, tiff))) == expected[0]; };
+    expect(plain(exif(0, true)) && plain(exif(9, false)), "unknown orientation is ignored");
+    expect(plain(exif(6, true, 2)), "orientation of a wrong type is ignored");
+    expect(plain(exif(6, true, 3, 2, 0xFFFFFFFFu)) && plain(exif(6, false, 3, 2, 34)), "wrong directory offset is ignored");
+    expect(plain(exif(6, true, 3, 1)), "orientation outside the directory is ignored");
+    expect(corners(LMImage::decode(withExif(jpg, exif(6, true, 3, 65535)))) == expected[5], "too large entry count is survived");
+    const auto whole = exif(6, true);
+    for (std::size_t size = 0; size < 34; ++size) expect(plain(whole.substr(0, size)), "cut exif is ignored");
+}
+
+void jpegSizeLimit() {
+    expect(LMImage(65536, 1).encodeJpeg().empty(), "too wide for jpeg");
+    expect(!LMImage(65535, 1).encodeJpeg().empty(), "widest jpeg");
+}
+
 }
 
 int main() {
     pixelsRoundTrip();
+    pixelChecksBothSides();
+    sizeIsLimited();
+    lackOfMemoryIsNullopt();
+    topDownBmp();
+    damagedFilesAreSafe();
+    cameraRotation();
+    jpegSizeLimit();
     mirrorSwapsColumns();
     resizeKeepsCornersAndSize();
     pngIsLossless();

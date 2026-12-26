@@ -40,7 +40,8 @@ It prints `32x32 cba6f7ff`.
 |---|---|
 | `LMImage(width, height)` | a transparent black picture |
 | `LMImage(width, height, bytes)` | a picture from ready RGBA bytes |
-| `LMImage::decode(bytes)`, `LMImage::load(path)` | open a picture from memory or from a file; `std::nullopt` if it does not work |
+| `LMImage::decode(bytes, maxPixels)`, `LMImage::load(path, maxPixels)` | open a picture from memory or from a file; `std::nullopt` if it does not work. `maxPixels` may be left out |
+| `LMImage::kMaxPixels` | the default limit: 64 × 1024 × 1024 pixels, for example 8192 × 8192 |
 | `width()`, `height()`, `empty()` | the size |
 | `rgba()` | all bytes: 4 per pixel (red, green, blue, alpha), row by row from the top, no gaps |
 | `pixel(x, y)`, `setPixel(x, y, color)` | one pixel as `0xRRGGBBAA` |
@@ -49,7 +50,7 @@ It prints `32x32 cba6f7ff`.
 | `encodePng()`, `encodeJpeg(quality = 90)` | the bytes of a file |
 | `savePng(path)`, `saveJpeg(path, quality = 90)` | write a file; `true` on success |
 
-It reads JPEG, PNG, GIF, BMP, TGA, PSD, PIC and PNM, and WebP if it is built in. It writes only PNG and JPEG.
+It reads JPEG, PNG, GIF, BMP, TGA, PSD and PNM, and WebP if it is built in. It writes only PNG and JPEG.
 
 ## Behaviour to know
 
@@ -58,16 +59,19 @@ It reads JPEG, PNG, GIF, BMP, TGA, PSD, PIC and PNM, and WebP if it is built in.
 - `resized` is meant for small changes. If you shrink a picture many times, thin lines can disappear, because only the nearest pixels are used.
 - JPEG has no transparency. The alpha is dropped, and transparent pixels show whatever colour they have.
 - JPEG quality goes from 1 to 100; `0` means 90.
-- The rotation mark from a camera (EXIF) is ignored, so some photos will lie on their side.
-- `pixel` and `setPixel` check only the end of the whole picture. An `x` beyond the right edge silently touches the next row.
-- The size of a picture is not limited for you. A small file can unpack into a lot of memory, so be careful with files from strangers.
+- The rotation mark from a camera (EXIF) in a JPEG is applied, so photos stand upright. `width()` and `height()` are those of the turned picture.
+  In other formats the mark is ignored.
+- A small file can unpack into a lot of memory, so the size is checked before unpacking. A picture with more than `maxPixels` pixels is not opened.
+  One pixel takes 4 bytes in the result, and unpacking needs several times more for a moment. For files from strangers you can set a lower limit:
+  `LMImage::decode(bytes, 4'000'000)`; for very large photos a higher one.
+- A JPEG can be at most 65535 pixels wide and high.
 
 ## Errors
 
-- `decode` and `load` do not say why they failed: a missing file, an unknown format and a broken picture all give `std::nullopt`.
-- `encodePng` and `encodeJpeg` give an empty string for an empty picture; `savePng` and `saveJpeg` give `false`.
+- `decode` and `load` do not say why they failed: a missing file, an unknown format, a broken picture, one that is too large and a lack of memory for the pixels all give `std::nullopt`.
+- `encodePng` and `encodeJpeg` give an empty string for an empty picture and for one too large for the format; `savePng` and `saveJpeg` give `false`.
 - `LMImage(width, height, bytes)` throws `std::invalid_argument` if the number of bytes is not `width * height * 4`.
-- `pixel` and `setPixel` throw `std::out_of_range` past the end of the picture.
+- `pixel` and `setPixel` throw `std::out_of_range` if `x` or `y` is outside the picture.
 - Saving writes straight into the file and is not atomic. If that matters, use `LMFile::writeAtomic(path, picture.encodePng())`.
 
 ## Threads
