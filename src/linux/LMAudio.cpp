@@ -10,12 +10,15 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace {
 
 constexpr std::string_view kTag = "LMAudio";
+thread_local const void* tCapturing = nullptr;
 
 pa_sample_spec specOf(const LMAudioClip& clip) noexcept {
     pa_sample_spec spec{};
@@ -23,6 +26,12 @@ pa_sample_spec specOf(const LMAudioClip& clip) noexcept {
     spec.rate = clip.sampleRate;
     spec.channels = clip.channels;
     return spec;
+}
+
+void dropPartialFrame(LMAudioClip& clip) {
+    if (clip.channels > 1) {
+        clip.samples.resize(clip.samples.size() - clip.samples.size() % clip.channels);
+    }
 }
 
 uint32_t bytesFor(const pa_sample_spec& spec, std::chrono::milliseconds length) noexcept {
@@ -73,12 +82,22 @@ bool serverAvailable(std::chrono::milliseconds timeout) {
 }
 
 struct LMAudioCapture::Impl {
+    using Callback = std::function<void(std::span<const int16_t>)>;
+    struct Closer {
+        void operator()(pa_simple* stream) const noexcept { pa_simple_free(stream); }
+    };
+    using Stream = std::unique_ptr<pa_simple, Closer>;
+
     Options mOptions;
     std::atomic_bool mRunning{false};
     std::thread mThread{};
     std::mutex mMutex{};
     std::condition_variable mWake{};
-    std::function<void(std::span<const int16_t>)> mOnChunk{};
+    Stream mStream{};
+    Callback mNext{};
+    bool mEnding = false;
+
+    [[nodiscard]] bool onCaptureThread() const noexcept { return tCapturing == this; }
 
     [[nodiscard]] size_t chunkSamples() const noexcept {
         const auto frames = std::max<uint64_t>(1, static_cast<uint64_t>(mOptions.sampleRate) *
@@ -86,7 +105,7 @@ struct LMAudioCapture::Impl {
         return static_cast<size_t>(frames) * mOptions.channels;
     }
 
-    pa_simple* open(int& error) const {
+    Stream open(int& error) const {
         pa_sample_spec spec{};
         spec.format = PA_SAMPLE_S16LE;
         spec.rate = mOptions.sampleRate;
@@ -98,9 +117,17 @@ struct LMAudioCapture::Impl {
         attr.minreq = static_cast<uint32_t>(-1);
         const size_t frameBytes = static_cast<size_t>(mOptions.channels) * sizeof(int16_t);
         attr.fragsize = static_cast<uint32_t>(std::max(frameBytes, chunkSamples() / 2 / mOptions.channels * frameBytes));
-        return pa_simple_new(nullptr, mOptions.appName.c_str(), PA_STREAM_RECORD,
-                             mOptions.device.empty() ? nullptr : mOptions.device.c_str(), "capture", &spec, nullptr,
-                             &attr, &error);
+        return Stream(pa_simple_new(nullptr, mOptions.appName.c_str(), PA_STREAM_RECORD,
+                                    mOptions.device.empty() ? nullptr : mOptions.device.c_str(), "capture", &spec,
+                                    nullptr, &attr, &error));
+    }
+
+    void openOrThrow() {
+        int error = 0;
+        mStream = open(error);
+        if (!mStream) {
+            throw LMAudioError(std::string("cannot open capture: ") + pa_strerror(error));
+        }
     }
 
     bool sleepFor(std::chrono::milliseconds delay) {
@@ -108,18 +135,61 @@ struct LMAudioCapture::Impl {
         return !mWake.wait_for(lock, delay, [this] { return !mRunning.load(); });
     }
 
-    void loop(pa_simple* stream) {
+    void restart(Callback onChunk) {
+        {
+            std::lock_guard lock(mMutex);
+            if (mEnding) {
+                return;
+            }
+        }
+        mStream.reset();
+        openOrThrow();
+        mNext = std::move(onChunk);
+        std::lock_guard lock(mMutex);
+        mRunning.store(!mEnding);
+    }
+
+    void launch(const std::shared_ptr<Impl>& self, Callback onChunk) {
+        openOrThrow();
+        mNext = std::move(onChunk);
+        Callback unused;
+        std::lock_guard lock(mMutex);
+        mEnding = false;
+        mRunning.store(true);
+        try {
+            mThread = std::thread([self] { self->loop(); });
+        } catch (...) {
+            mRunning.store(false);
+            mStream.reset();
+            mNext.swap(unused);
+            throw;
+        }
+    }
+
+    void loop() {
+        tCapturing = this;
+        Callback onChunk;
         std::vector<int16_t> buffer(chunkSamples());
         auto delay = std::chrono::milliseconds(500);
         bool outageLogged = false;
-        while (mRunning.load()) {
-            if (!stream) {
-                if (!sleepFor(delay)) {
+        while (true) {
+            while (mNext) {
+                std::exchange(mNext, nullptr).swap(onChunk);
+            }
+            if (!mRunning.load()) {
+                if (!onChunk) {
                     break;
                 }
+                Callback().swap(onChunk);
+                continue;
+            }
+            if (!mStream) {
+                if (!sleepFor(delay)) {
+                    continue;
+                }
                 int error = 0;
-                stream = open(error);
-                if (!stream) {
+                mStream = open(error);
+                if (!mStream) {
                     if (!outageLogged) {
                         LMLogger::warn(kTag) << "capture reconnect failed: " << pa_strerror(error);
                         outageLogged = true;
@@ -132,70 +202,67 @@ struct LMAudioCapture::Impl {
                 delay = std::chrono::milliseconds(500);
             }
             int error = 0;
-            if (pa_simple_read(stream, buffer.data(), buffer.size() * sizeof(int16_t), &error) < 0) {
+            if (pa_simple_read(mStream.get(), buffer.data(), buffer.size() * sizeof(int16_t), &error) < 0) {
                 LMLogger::warn(kTag) << "capture read failed: " << pa_strerror(error);
-                pa_simple_free(stream);
-                stream = nullptr;
+                mStream.reset();
                 continue;
             }
             if (!mRunning.load()) {
-                break;
+                continue;
             }
             try {
-                mOnChunk(std::span<const int16_t>(buffer));
+                onChunk(std::span<const int16_t>(buffer));
             } catch (const std::exception& e) {
                 LMLogger::err(kTag) << "capture callback threw: " << e;
             } catch (...) {
                 LMLogger::err(kTag) << "capture callback threw";
             }
         }
-        if (stream) {
-            pa_simple_free(stream);
-        }
+        mStream.reset();
     }
 };
 
 LMAudioCapture::LMAudioCapture() : LMAudioCapture(Options{}) {}
 
-LMAudioCapture::LMAudioCapture(Options options) : mImpl(std::make_unique<Impl>()) {
+LMAudioCapture::LMAudioCapture(Options options) : mImpl(std::make_shared<Impl>()) {
     mImpl->mOptions = std::move(options);
 }
 
 LMAudioCapture::~LMAudioCapture() {
     stop();
+    if (mImpl->onCaptureThread()) {
+        std::lock_guard lock(mImpl->mMutex);
+        mImpl->mThread.detach();
+    }
 }
 
 void LMAudioCapture::start(std::function<void(std::span<const int16_t>)> onChunk) {
     stop();
-    const auto& options = mImpl->mOptions;
+    const auto impl = mImpl;
+    const auto& options = impl->mOptions;
     if (options.sampleRate == 0 || options.channels == 0 || options.chunk.count() <= 0) {
         throw LMAudioError("invalid capture options");
     }
     if (!onChunk) {
         throw LMAudioError("capture callback is empty");
     }
-    int error = 0;
-    pa_simple* stream = mImpl->open(error);
-    if (!stream) {
-        throw LMAudioError(std::string("cannot open capture: ") + pa_strerror(error));
+    if (impl->onCaptureThread()) {
+        impl->restart(std::move(onChunk));
+    } else {
+        impl->launch(impl, std::move(onChunk));
     }
-    mImpl->mOnChunk = std::move(onChunk);
-    mImpl->mRunning.store(true);
-    mImpl->mThread = std::thread([impl = mImpl.get(), stream] { impl->loop(stream); });
 }
 
 void LMAudioCapture::stop() {
+    const bool inside = mImpl->onCaptureThread();
     {
         std::lock_guard lock(mImpl->mMutex);
         mImpl->mRunning.store(false);
+        mImpl->mEnding = mImpl->mEnding || !inside;
     }
     mImpl->mWake.notify_all();
-    if (mImpl->mThread.joinable()) {
-        if (mImpl->mThread.get_id() == std::this_thread::get_id()) {
-            mImpl->mThread.detach();
-        } else {
-            mImpl->mThread.join();
-        }
+    if (!inside && mImpl->mThread.joinable()) {
+        mImpl->mThread.join();
     }
 }
 
@@ -537,6 +604,7 @@ LMAudioPlayer::~LMAudioPlayer() {
 }
 
 void LMAudioPlayer::play(LMAudioClip clip) {
+    dropPartialFrame(clip);
     Impl::Lock lock(mImpl->mLoop);
     if (clip.empty()) {
         if (mImpl->mStreamReady) {
@@ -552,6 +620,7 @@ void LMAudioPlayer::play(LMAudioClip clip) {
 }
 
 void LMAudioPlayer::enqueue(LMAudioClip clip) {
+    dropPartialFrame(clip);
     if (clip.empty()) {
         return;
     }

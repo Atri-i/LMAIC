@@ -126,7 +126,7 @@ Supported WAV formats: PCM 8, 16, 24 and 32 bits, float 32 and 64 bits, also in 
 
 The player does not throw when sound fails. It logs one warning, drops the current clip and the queue, and `playing()` becomes `false`. The next `play()` or `enqueue()` tries to connect again.
 
-Clips with different formats may stand in one queue. Between them the output is opened again, so there can be a short gap. For stereo and more, `samples.size()` must be a multiple of `channels`. An incomplete last frame is ignored on Windows, but on Linux it can make the player drop the clip together with the queue.
+Clips with different formats may stand in one queue. Between them the output is opened again, so there can be a short gap. For stereo and more, `samples.size()` must be a multiple of `channels`. An incomplete last frame is ignored.
 
 ## Errors
 
@@ -135,7 +135,10 @@ Clips with different formats may stand in one queue. Between them the output is 
 ## Threads
 
 - The capture callback runs on the capture thread. Keep it short, or hand the data to another thread. An exception from it is logged and the capture goes on.
-- You may call `stop()` from the callback, but then it does not wait for the thread. Do not destroy the object or call `start()` again until that callback has returned. Stopping from another thread is simpler.
+- You may call `stop()` from the callback. It does not wait there: the callback runs to its end and is not called again.
+- You may also call `start()` from the callback. The new callback takes over as soon as the running one returns, on the same thread, so there is always one capture. If the device cannot be opened, `start()` throws there and the capture ends.
+- You may even destroy the object from its own callback. The callback runs to its end and is freed afterwards.
+- `start()`, `stop()` and the destructor called from another thread wait until the running callback has returned. Do not hold a lock there which the callback needs. If the callback calls `start()` while another thread is stopping the capture, stopping wins.
 - `LMAudioPlayer` methods may be called from any thread. `start()` and `stop()` of one `LMAudioCapture` must not run at the same time in different threads.
 
 ## Linux and Windows

@@ -3,15 +3,23 @@
 
 #include "LMTestPlatform.h"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -169,6 +177,122 @@ void rmsValues() {
     expect(std::abs(lmaic::audio::rms(full) - 1.0f) < 1e-6f, "rms full scale = 1");
 }
 
+bool waitFor(const std::function<bool()>& done) {
+    const auto limit = Clock::now() + std::chrono::seconds(3);
+    while (!done() && Clock::now() < limit) {
+        std::this_thread::sleep_for(milliseconds(1));
+    }
+    return done();
+}
+
+void captureStopsInsideCallback() {
+    for (int round = 0; round < 5; ++round) {
+        auto capture = std::make_unique<LMAudioCapture>(LMAudioCapture::Options{.chunk = milliseconds(10)});
+        std::atomic_bool stopped = false;
+        std::atomic_bool finished = false;
+        std::atomic<int> calls = 0;
+        capture->start([&, raw = capture.get()](std::span<const int16_t>) {
+            ++calls;
+            raw->stop();
+            stopped = !raw->running();
+            std::this_thread::sleep_for(milliseconds(20));
+            finished = true;
+        });
+        expect(waitFor([&] { return stopped.load(); }), "stop() inside the callback");
+        std::atomic<int> next = 0;
+        if (round % 2 == 0) {
+            capture->start([&](std::span<const int16_t>) { ++next; });
+            expect(finished, "start() waits for the old callback");
+            expect(waitFor([&] { return next > 1; }), "capture works after a stop inside the callback");
+        }
+        capture.reset();
+        expect(finished && calls == 1, "destructor waits for the callback");
+    }
+}
+
+void captureRestartsInsideCallback() {
+    LMAudioCapture capture(LMAudioCapture::Options{.chunk = milliseconds(10)});
+    const auto token = std::make_shared<std::string>(100, 'x');
+    std::atomic<int> inside = 0;
+    std::atomic<int> overlaps = 0;
+    std::atomic<int> first = 0;
+    std::atomic<int> second = 0;
+    std::atomic_bool intact = false;
+    capture.start([&, token](std::span<const int16_t>) {
+        overlaps += inside++ > 0;
+        ++first;
+        const std::weak_ptr<std::string> watched = token;
+        capture.start([&](std::span<const int16_t> chunk) {
+            overlaps += inside++ > 0;
+            expect(chunk.size() == 160, "chunk size after a restart");
+            ++second;
+            --inside;
+        });
+        std::this_thread::sleep_for(milliseconds(30));
+        intact = !watched.expired() && capture.running();
+        --inside;
+    });
+    expect(waitFor([&] { return second > 3; }), "new callback gets the sound");
+    expect(first == 1 && intact, "running callback stays whole during start()");
+    expect(overlaps == 0, "only one capture at a time");
+    expect(waitFor([&] { return token.use_count() == 1; }), "old callback is freed");
+    capture.stop();
+    const int frozen = second;
+    std::this_thread::sleep_for(milliseconds(30));
+    expect(second == frozen && !capture.running(), "stop() ends the restarted capture");
+
+    std::atomic<int> restarts = 0;
+    std::function<void(std::span<const int16_t>)> again = [&](std::span<const int16_t>) {
+        ++restarts;
+        capture.start(again);
+    };
+    capture.start(again);
+    expect(waitFor([&] { return restarts > 3; }), "callback may restart again and again");
+    capture.stop();
+    const int last = restarts;
+    std::this_thread::sleep_for(milliseconds(30));
+    expect(restarts == last && !capture.running(), "stop() from outside wins over start() inside");
+
+    bool threw = false;
+    std::atomic_bool done = false;
+    capture.start([&](std::span<const int16_t>) {
+        try {
+            capture.start(nullptr);
+        } catch (const LMAudioError&) {
+            threw = true;
+        }
+        done = true;
+    });
+    expect(waitFor([&] { return done.load(); }), "failed restart returns");
+    capture.stop();
+    expect(threw && !capture.running(), "failed restart throws and ends the capture");
+}
+
+void captureDiesInsideCallback() {
+    for (int round = 0; round < 5; ++round) {
+        const auto token = std::make_shared<std::string>(100, 'x');
+        std::atomic<size_t> seen = 0;
+        auto owner = std::make_shared<std::unique_ptr<LMAudioCapture>>(
+            std::make_unique<LMAudioCapture>(LMAudioCapture::Options{.chunk = milliseconds(10)}));
+        auto& capture = **owner;
+        capture.start([&seen, owner, token](std::span<const int16_t> chunk) {
+            owner->reset();
+            std::this_thread::sleep_for(milliseconds(5));
+            seen = token->size() + chunk.size();
+        });
+        expect(waitFor([&] { return seen > 0; }), "callback goes on after destroying its capture");
+        expect(seen == 260, "chunk and captures stay valid");
+        expect(waitFor([&] { return token.use_count() == 1; }), "callback is freed after the capture is gone");
+    }
+
+    const auto token = std::make_shared<int>(0);
+    {
+        auto capture = std::make_shared<LMAudioCapture>(LMAudioCapture::Options{.chunk = milliseconds(10)});
+        capture->start([capture, token](std::span<const int16_t>) { capture->stop(); });
+    }
+    expect(waitFor([&] { return token.use_count() == 1; }), "capture owned by its own callback is freed");
+}
+
 void captureLive() {
     LMAudioCapture capture;
     std::mutex mutex;
@@ -208,7 +332,55 @@ void captureLive() {
         expect(sizes.size() < 2 || (average > 35 && average < 70), "chunk interval about 50 ms");
     }
     expect(stopMs < 150, "capture stop is quick");
+#ifdef _WIN32
+    captureStopsInsideCallback();
+    captureRestartsInsideCallback();
+    captureDiesInsideCallback();
+#endif
 }
+
+#ifndef _WIN32
+
+std::atomic_bool gFake = false;
+std::atomic_bool gBroken = false;
+std::atomic<int> gStreams = 0;
+std::atomic<int> gMostStreams = 0;
+
+template <typename Function>
+Function* real(const char* name) {
+    static void* library = ::dlopen("libpulse-simple.so.0", RTLD_LAZY);
+    return reinterpret_cast<Function*>(::dlsym(library, name));
+}
+
+void captureWithFakeServer() {
+    gFake = true;
+    captureStopsInsideCallback();
+    captureRestartsInsideCallback();
+    captureDiesInsideCallback();
+
+    LMAudioCapture capture(LMAudioCapture::Options{.chunk = milliseconds(10)});
+    std::atomic_bool threw = false;
+    capture.start([&](std::span<const int16_t>) {
+        gBroken = true;
+        try {
+            capture.start([](std::span<const int16_t>) {});
+        } catch (const LMAudioError&) {
+            threw = true;
+        }
+    });
+    expect(waitFor([&] { return threw.load(); }), "restart without a device throws inside the callback");
+    expect(!capture.running(), "nothing runs after a failed restart");
+    gBroken = false;
+    std::atomic<int> chunks = 0;
+    capture.start([&](std::span<const int16_t>) { ++chunks; });
+    expect(waitFor([&] { return chunks > 1; }), "capture starts again after a failed restart");
+    capture.stop();
+    expect(waitFor([] { return gStreams == 0; }), "every stream is closed");
+    expect(gMostStreams == 1, "one stream at a time: " + std::to_string(gMostStreams));
+    gFake = false;
+}
+
+#endif
 
 void playerLive() {
     LMAudioPlayer player;
@@ -278,6 +450,41 @@ void playerLive() {
 
 }
 
+#ifndef _WIN32
+
+extern "C" void* pa_simple_new(const char* server, const char* name, int direction, const char* device,
+                               const char* stream, const void* spec, const void* map, const void* attr, int* error) {
+    if (!gFake) {
+        return real<decltype(pa_simple_new)>("pa_simple_new")(server, name, direction, device, stream, spec, map, attr, error);
+    }
+    if (gBroken) {
+        *error = 6;
+        return nullptr;
+    }
+    const int open = ++gStreams;
+    for (int most = gMostStreams; most < open && !gMostStreams.compare_exchange_weak(most, open);) {}
+    return new int(0);
+}
+
+extern "C" int pa_simple_read(void* stream, void* data, size_t bytes, int* error) {
+    if (!gFake) {
+        return real<decltype(pa_simple_read)>("pa_simple_read")(stream, data, bytes, error);
+    }
+    std::this_thread::sleep_for(milliseconds(2));
+    std::memset(data, ++*static_cast<int*>(stream) & 1, bytes);
+    return 0;
+}
+
+extern "C" void pa_simple_free(void* stream) {
+    if (!gFake) {
+        return real<decltype(pa_simple_free)>("pa_simple_free")(stream);
+    }
+    delete static_cast<int*>(stream);
+    --gStreams;
+}
+
+#endif
+
 void testConverted() {
     using namespace std::chrono_literals;
     const auto tone = LMAudioClip::tone(440, 1000ms, 0.5, 22050);
@@ -300,6 +507,9 @@ int main() {
     wavGarbage();
     toneShape();
     rmsValues();
+#ifndef _WIN32
+    captureWithFakeServer();
+#endif
 
     if (lmaic::audio::serverAvailable()) {
         captureLive();

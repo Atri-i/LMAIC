@@ -14,8 +14,10 @@
 #include <cstring>
 #include <deque>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
 #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
@@ -29,6 +31,7 @@ namespace {
 using lmaic::windows::Handle;
 
 constexpr std::string_view kTag = "LMAudio";
+thread_local const void* tCapturing = nullptr;
 constexpr PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 constexpr DWORD kStreamFlags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
@@ -168,30 +171,45 @@ bool serverAvailable(std::chrono::milliseconds) {
 }
 
 struct LMAudioCapture::Impl {
+    using Callback = std::function<void(std::span<const int16_t>)>;
+
     Options mOptions;
     std::atomic_bool mRunning{false};
     std::thread mThread{};
+    std::mutex mMutex{};
     Handle mStop{::CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    std::function<void(std::span<const int16_t>)> mOnChunk{};
+    Stream mStream{};
+    Com<IAudioCaptureClient> mCapture{};
+    Callback mNext{};
+    bool mEnding = false;
+
+    [[nodiscard]] bool onCaptureThread() const noexcept { return tCapturing == this; }
 
     [[nodiscard]] size_t chunkSamples() const noexcept {
         const auto frames = std::max<uint64_t>(1, static_cast<uint64_t>(mOptions.sampleRate) * static_cast<uint64_t>(mOptions.chunk.count()) / 1000);
         return static_cast<size_t>(frames) * mOptions.channels;
     }
 
-    HRESULT open(Stream& stream, Com<IAudioCaptureClient>& capture) const {
-        HRESULT code = stream.open(eCapture, mOptions.device, mOptions.sampleRate, mOptions.channels, std::max(mOptions.chunk * 2, std::chrono::milliseconds(100)));
-        if (FAILED(code)) return code;
-        if (FAILED(code = stream.client->GetService(__uuidof(IAudioCaptureClient), capture.outVoid()))) return code;
-        return stream.client->Start();
+    void close() noexcept {
+        mCapture.reset();
+        mStream.close();
     }
 
-    void deliver(std::vector<int16_t>& pending) const {
+    HRESULT open() {
+        close();
+        HRESULT code = mStream.open(eCapture, mOptions.device, mOptions.sampleRate, mOptions.channels, std::max(mOptions.chunk * 2, std::chrono::milliseconds(100)));
+        if (SUCCEEDED(code)) code = mStream.client->GetService(__uuidof(IAudioCaptureClient), mCapture.outVoid());
+        if (SUCCEEDED(code)) code = mStream.client->Start();
+        if (FAILED(code)) close();
+        return code;
+    }
+
+    void deliver(const Callback& onChunk, std::vector<int16_t>& pending) const {
         const size_t size = chunkSamples();
         size_t offset = 0;
-        for (; pending.size() - offset >= size && mRunning.load(); offset += size) {
+        for (; pending.size() - offset >= size && mRunning.load() && !mNext; offset += size) {
             try {
-                mOnChunk(std::span<const int16_t>(pending).subspan(offset, size));
+                onChunk(std::span<const int16_t>(pending).subspan(offset, size));
             } catch (const std::exception& e) {
                 LMLogger::err(kTag) << "capture callback threw: " << e;
             } catch (...) {
@@ -201,14 +219,14 @@ struct LMAudioCapture::Impl {
         pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(offset));
     }
 
-    HRESULT readPackets(IAudioCaptureClient* capture, std::vector<int16_t>& pending) const {
+    HRESULT readPackets(std::vector<int16_t>& pending) const {
         while (true) {
             UINT32 frames = 0;
-            HRESULT code = capture->GetNextPacketSize(&frames);
+            HRESULT code = mCapture->GetNextPacketSize(&frames);
             if (FAILED(code) || frames == 0) return code;
             BYTE* data = nullptr;
             DWORD flags = 0;
-            if (FAILED(code = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) return code;
+            if (FAILED(code = mCapture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) return code;
             const size_t samples = static_cast<size_t>(frames) * mOptions.channels;
             if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
                 pending.insert(pending.end(), samples, 0);
@@ -216,28 +234,63 @@ struct LMAudioCapture::Impl {
                 const auto* source = reinterpret_cast<const int16_t*>(data);
                 pending.insert(pending.end(), source, source + samples);
             }
-            if (FAILED(code = capture->ReleaseBuffer(frames))) return code;
+            if (FAILED(code = mCapture->ReleaseBuffer(frames))) return code;
+        }
+    }
+
+    void restart(Callback onChunk) {
+        {
+            std::lock_guard lock(mMutex);
+            if (mEnding) return;
+        }
+        if (const HRESULT code = open(); FAILED(code)) throw LMAudioError("cannot open capture: " + describe(code));
+        mNext = std::move(onChunk);
+        std::lock_guard lock(mMutex);
+        mRunning.store(!mEnding);
+    }
+
+    void launch(const std::shared_ptr<Impl>& self, Callback onChunk) {
+        ::ResetEvent(mStop.get());
+        mNext = std::move(onChunk);
+        std::promise<HRESULT> opened;
+        auto result = opened.get_future();
+        {
+            std::lock_guard lock(mMutex);
+            mEnding = false;
+            mThread = std::thread([self, promise = std::move(opened)]() mutable { self->loop(std::move(promise)); });
+        }
+        if (const HRESULT code = result.get(); FAILED(code)) {
+            mThread.join();
+            mNext = nullptr;
+            throw LMAudioError("cannot open capture: " + describe(code));
         }
     }
 
     void loop(std::promise<HRESULT> opened) {
         const ComScope com;
-        Stream stream;
-        Com<IAudioCaptureClient> capture;
-        const HRESULT first = open(stream, capture);
+        const HRESULT first = open();
         if (SUCCEEDED(first)) mRunning.store(true);
         opened.set_value(first);
         if (FAILED(first)) return;
 
+        tCapturing = this;
+        Callback onChunk;
         std::vector<int16_t> pending;
         auto delay = std::chrono::milliseconds(500);
         bool outageLogged = false;
-        while (mRunning.load()) {
-            if (!stream.client) {
-                if (::WaitForSingleObject(mStop.get(), static_cast<DWORD>(delay.count())) == WAIT_OBJECT_0) break;
-                if (const HRESULT code = open(stream, capture); FAILED(code)) {
-                    capture.reset();
-                    stream.close();
+        while (true) {
+            while (mNext) {
+                pending.clear();
+                std::exchange(mNext, nullptr).swap(onChunk);
+            }
+            if (!mRunning.load()) {
+                if (!onChunk) break;
+                Callback().swap(onChunk);
+                continue;
+            }
+            if (!mStream.client) {
+                if (::WaitForSingleObject(mStop.get(), static_cast<DWORD>(delay.count())) == WAIT_OBJECT_0) continue;
+                if (const HRESULT code = open(); FAILED(code)) {
                     if (!outageLogged) LMLogger::warn(kTag) << "capture reconnect failed: " << describe(code);
                     outageLogged = true;
                     delay = std::min(delay * 2, std::chrono::milliseconds(5000));
@@ -247,58 +300,61 @@ struct LMAudioCapture::Impl {
                 outageLogged = false;
                 delay = std::chrono::milliseconds(500);
             }
-            const HANDLE handles[] = {mStop.get(), stream.ready.get()};
-            if (::WaitForMultipleObjects(2, handles, FALSE, 200) == WAIT_OBJECT_0) break;
-            if (const HRESULT code = readPackets(capture.get(), pending); FAILED(code)) {
+            const HANDLE handles[] = {mStop.get(), mStream.ready.get()};
+            if (::WaitForMultipleObjects(2, handles, FALSE, 200) == WAIT_OBJECT_0) continue;
+            if (const HRESULT code = readPackets(pending); FAILED(code)) {
                 LMLogger::warn(kTag) << "capture read failed: " << describe(code);
-                capture.reset();
-                stream.close();
+                close();
                 continue;
             }
-            deliver(pending);
+            deliver(onChunk, pending);
         }
+        close();
     }
 };
 
 LMAudioCapture::LMAudioCapture() : LMAudioCapture(Options{}) {}
 
-LMAudioCapture::LMAudioCapture(Options options) : mImpl(std::make_unique<Impl>()) {
+LMAudioCapture::LMAudioCapture(Options options) : mImpl(std::make_shared<Impl>()) {
     mImpl->mOptions = std::move(options);
 }
 
 LMAudioCapture::~LMAudioCapture() {
     stop();
+    if (mImpl->onCaptureThread()) {
+        std::lock_guard lock(mImpl->mMutex);
+        mImpl->mThread.detach();
+    }
 }
 
 void LMAudioCapture::start(std::function<void(std::span<const int16_t>)> onChunk) {
     stop();
-    const auto& options = mImpl->mOptions;
+    const auto impl = mImpl;
+    const auto& options = impl->mOptions;
     if (options.sampleRate == 0 || options.channels == 0 || options.chunk.count() <= 0) {
         throw LMAudioError("invalid capture options");
     }
     if (!onChunk) {
         throw LMAudioError("capture callback is empty");
     }
-    mImpl->mOnChunk = std::move(onChunk);
-    ::ResetEvent(mImpl->mStop.get());
-    std::promise<HRESULT> opened;
-    auto result = opened.get_future();
-    mImpl->mThread = std::thread([impl = mImpl.get(), promise = std::move(opened)]() mutable { impl->loop(std::move(promise)); });
-    if (const HRESULT code = result.get(); FAILED(code)) {
-        mImpl->mThread.join();
-        throw LMAudioError("cannot open capture: " + describe(code));
+    if (impl->onCaptureThread()) {
+        impl->restart(std::move(onChunk));
+    } else {
+        impl->launch(impl, std::move(onChunk));
     }
 }
 
 void LMAudioCapture::stop() {
-    mImpl->mRunning.store(false);
+    const bool inside = mImpl->onCaptureThread();
+    {
+        std::lock_guard lock(mImpl->mMutex);
+        mImpl->mRunning.store(false);
+        mImpl->mEnding = mImpl->mEnding || !inside;
+    }
+    if (inside) return;
     ::SetEvent(mImpl->mStop.get());
     if (mImpl->mThread.joinable()) {
-        if (mImpl->mThread.get_id() == std::this_thread::get_id()) {
-            mImpl->mThread.detach();
-        } else {
-            mImpl->mThread.join();
-        }
+        mImpl->mThread.join();
     }
 }
 
