@@ -3,6 +3,8 @@ target_sources(LMAIC PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/${LMAIC_PLATFORM}/L
 target_compile_definitions(LMAIC PUBLIC LMAIC_HAS_DESKTOP)
 if (WIN32)
     target_link_libraries(LMAIC PRIVATE user32 dwmapi)
+else()
+    target_sources(LMAIC PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/linux/LMDesktopWayland.cpp)
 endif()
 
 if (LMAIC_BUILD_TESTS)

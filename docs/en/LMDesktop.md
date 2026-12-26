@@ -16,14 +16,21 @@ target_link_libraries(app PRIVATE LMAIC::LMAIC)
 
 `LMAIC_HAS_DESKTOP` is defined for your code. Nothing extra is needed to build. See [Building](Building.md).
 
-On Linux the work is done by external programs that must be installed:
+The work is done by external programs that must be installed. LMAIC looks at the session of the user and picks the right ones:
 
-| Program | Needed for |
-|---|---|
-| `xdotool` | Keys, scrolling, active window, switching windows |
-| `xprop` | `browserName`, `browserWindow`, `browserKey` |
-| `xclip` | `typeText` |
-| `bspc` | All `window…` functions and `restoreWindow`. It belongs to the bspwm window manager, so these functions work **only in bspwm** |
+| Session | Keys and text | Scrolling | Windows |
+|---|---|---|---|
+| X11, bspwm | `xdotool`, `xclip` | `xdotool` | `xdotool`, `xprop`, `bspc` |
+| X11, other window managers | `xdotool`, `xclip` | `xdotool` | `xdotool`, `xprop`, `wmctrl` |
+| Wayland, sway | `wtype`, `wl-clipboard` | `swaymsg` | `swaymsg` |
+| Wayland, Hyprland | `wtype`, `wl-clipboard` | `ydotool` 1.x | `hyprctl` |
+| Wayland, KDE Plasma | `ydotool` 1.x, `wl-clipboard` | `ydotool` 1.x | `kdotool`, `busctl`; no `windowFloat` and `restoreWindow` |
+| Wayland, GNOME | `ydotool` 1.x, `wl-clipboard` | `ydotool` 1.x | **not possible**: GNOME does not let programs see or change windows |
+| Wayland, others | `wtype`, otherwise `ydotool` 1.x, `wl-clipboard` | `ydotool` 1.x | not supported |
+
+`ydotool` works through the kernel: its service `ydotoold` must run and have access to `/dev/uinput`. It names places on a US keyboard, so in another layout a letter may come out different.
+
+Where windows are not available, `key(shortcut)` and `typeText()` send the input to whatever is active, `browserWindow()` gives an empty string, and the other window functions throw `LMDesktopError`.
 
 ## Example
 
@@ -72,8 +79,9 @@ A shortcut consists of names joined with `+`, without spaces. The names are thos
 
 - `typeText()` puts the text on the clipboard and presses Ctrl+V. The old clipboard content is lost, and programs that paste with another shortcut, such as many terminals, will not get the text.
 - The active window is checked right before the input, but the user can still switch windows in the last moment.
-- Window ids are text in hexadecimal form, for example `0x1e00003`. Functions that take an id also accept the decimal form that `xdotool` prints, and `key(shortcut, expectedWindow)` compares the numbers, not the text.
-- On Linux `browserWindow()` hides failures: if `xprop` is missing or there is no X11 display, you get an empty string, as if no browser were open.
+- Window ids are text, and their form depends on the system: `0x1e00003` on X11, Hyprland and Windows, a number in sway, a UUID in KDE. Keep them as they are. On X11 the decimal form that `xdotool` prints is accepted too, and `key(shortcut, expectedWindow)` compares the numbers, not the text.
+- On Linux `browserWindow()` hides failures: if a program is missing or there is no desktop, you get an empty string, as if no browser were open.
+- In sway a minimized window is one in the scratchpad, in Hyprland one on the special workspace `minimized`. sway gives a restored window back as a tiled one.
 - The functions block. On Linux each external program may take up to 5 seconds.
 
 ## Errors
@@ -92,9 +100,11 @@ Everything is reported with `LMDesktopError`, which derives from `std::runtime_e
 | `there are no minimized windows` | There is nothing to bring back | Both |
 | `<program>: timed out` | An external program took too long | Linux |
 | `<program>: exit code <number>` | An external program failed | Linux |
-| `unknown key: <name>` | There is no such key name in the list | Windows |
-| `there is no active window` | No window is active | Windows |
-| `the window is closed` | There is no window with this id any more | Windows |
+| `unknown key: <name>` | There is no such key name in the list | Windows, Linux with `ydotool` |
+| `there is no active window` | No window is active | Windows, Wayland |
+| `the window is closed` | There is no window with this id any more | Windows, Wayland |
+| `<desktop> does not let programs do this with windows` | The Wayland desktop has no such function | Linux |
+| `<program>: strange answer` | The answer of a program could not be read | Linux |
 | `Windows did not allow switching to the window` | The window did not become active within 2 seconds | Windows |
 | `Windows did not allow closing the window` | The request to close could not be sent to the window | Windows |
 | `Windows refused the input: the window has higher rights or the screen is locked` | The system rejected the key presses | Windows |
@@ -111,13 +121,13 @@ The module keeps no state and may be called from any thread. Still, there is onl
 
 | | Linux | Windows |
 |---|---|---|
-| How it works | External programs, X11 | Win32: `SendInput`, `EnumWindows`, clipboard |
-| Limits | Wayland windows are not visible to these programs | Windows of programs started as administrator refuse the input |
+| How it works | External programs, X11 or Wayland | Win32: `SendInput`, `EnumWindows`, clipboard |
+| Limits | On Wayland it depends on the desktop, see the table above | Windows of programs started as administrator refuse the input |
 | How a browser is recognized | Window class | Name of the program file |
-| `windowMaximize()` | Tiled window and the monocle layout for the whole desktop | Normal maximizing |
+| `windowMaximize()` | Normal maximizing; in KDE it toggles; in bspwm and sway a tiled window and the monocle or tabbed layout | Normal maximizing |
 | `windowFullscreen()` | Toggles full screen | Presses F11 |
-| `windowFloat()` | Toggles floating and sets the tiled layout for the desktop | Restores the normal size |
-| `restoreWindow()` | The last hidden window that `bspc` reports on the current desktop | The topmost minimized window |
-| Window ids | X11 window number, up to 32 bits | Window handle (`HWND`) |
+| `windowFloat()` | Restores the normal size; in bspwm, sway and Hyprland toggles floating | Restores the normal size |
+| `restoreWindow()` | A minimized window, on X11 only of the current desktop | The topmost minimized window |
+| Window ids | Depends on the desktop | Window handle (`HWND`) |
 
-The automatic tests check arguments and errors, on Linux with stand-ins for the external programs. The Windows part was not tried with real browsers and windows.
+The automatic tests check arguments and errors, on Linux with stand-ins for the external programs. By hand it was checked with real windows in Openbox, bspwm and sway 1.9. Hyprland, KDE and GNOME were checked only with stand-ins. The Windows part was not tried with real browsers and windows.

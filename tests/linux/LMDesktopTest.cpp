@@ -51,6 +51,18 @@ int mock(int argc, char** argv) {
         std::cout << read(directory / "class") << '\n';
     } else if (name == "bspc" && command == "query") {
         std::cout << read(directory / "hidden") << '\n';
+    } else if (name == "bspc" && fs::exists(directory / "bspc-unchanged")) {
+        return 1;
+    } else if (name == "swaymsg" && std::string(argv[argc - 1]) == "get_tree") {
+        std::cout << read(directory / "tree") << '\n';
+    } else if (name == "hyprctl") {
+        std::cout << (command == "dispatch" ? "ok" : read(directory / ("hypr-" + std::string(argv[argc - 1])))) << '\n';
+    } else if (name == "kdotool") {
+        std::cout << read(directory / ("kdo-" + command)) << '\n';
+    } else if (name == "wl-copy") {
+        write(directory / "clipboard", {std::istreambuf_iterator<char>(std::cin), {}});
+    } else if (name == "wl-paste") {
+        std::cout << read(directory / "clipboard");
     } else if (name == "xclip") {
         const std::string value{std::istreambuf_iterator<char>(std::cin), {}};
         write(directory / "clipboard", value);
@@ -68,7 +80,7 @@ public:
         const char* path = std::getenv("PATH");
         oldPath = path ? path : "";
         hadPath = path != nullptr;
-        for (const auto* name : {"xdotool", "xprop", "xclip", "bspc"}) {
+        for (const auto* name : {"xdotool", "xprop", "xclip", "bspc", "wmctrl", "swaymsg", "hyprctl", "kdotool", "busctl", "wtype", "ydotool", "wl-copy", "wl-paste"}) {
             fs::create_symlink(fs::read_symlink("/proc/self/exe"), directory / name);
         }
         setenv("PATH", directory.c_str(), 1);
@@ -92,6 +104,8 @@ public:
         write(directory / "class", "WM_CLASS(STRING) = \"Navigator\", \"Firefox-esr\"");
         write(directory / "hidden", "0x111\n0x222");
         fs::remove(directory / "switch-focus");
+        fs::remove(directory / "bspc-unchanged");
+        for (const auto* name : {"WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP"}) unsetenv(name);
     }
 
     bool called(const std::string& invocation) const {
@@ -237,6 +251,135 @@ void windowTests(Fixture& fixture) {
     expect(!fixture.called("bspc|desktop|focused|-l|monocle"), "failed first step stops compound action");
 }
 
+void otherWindowManagerTests(Fixture& fixture) {
+    fixture.reset();
+    write(fixture.directory / "bspc-unchanged", "yes");
+    LMDesktop::windowMaximize();
+    expect(fixture.called("bspc|desktop|focused|-l|monocle"), "bspc has nothing to change");
+    fixture.reset();
+    write(fixture.directory / "prop-_NET_SUPPORTING_WM_CHECK", "_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x99");
+    write(fixture.directory / "_NET_WM_NAME-0x99", "_NET_WM_NAME(UTF8_STRING) = \"Openbox\"");
+    write(fixture.directory / "prop-_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0xb1, 0xb2, 0xb3");
+    write(fixture.directory / "prop-_NET_CURRENT_DESKTOP", "_NET_CURRENT_DESKTOP(CARDINAL) = 0");
+    for (const std::string id : {"0xb1", "0xb2", "0xb3"}) {
+        write(fixture.directory / ("_NET_WM_STATE-" + id), id == "0xb3" ? "_NET_WM_STATE(ATOM) = " : "_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN");
+        write(fixture.directory / ("_NET_WM_DESKTOP-" + id), "_NET_WM_DESKTOP(CARDINAL) = " + std::string(id == "0xb2" ? "1" : "0"));
+    }
+    LMDesktop::windowClose();
+    LMDesktop::windowMinimize();
+    LMDesktop::windowMaximize();
+    LMDesktop::windowFullscreen();
+    LMDesktop::windowFloat();
+    LMDesktop::restoreWindow();
+    for (const std::string call : {"wmctrl|-i|-c|0x7b", "xdotool|windowminimize|0x7b", "wmctrl|-i|-r|0x7b|-b|add,maximized_vert,maximized_horz",
+                                   "wmctrl|-i|-r|0x7b|-b|toggle,fullscreen", "wmctrl|-i|-r|0x7b|-b|remove,maximized_vert,maximized_horz",
+                                   "xdotool|windowactivate|--sync|0xb1"}) {
+        expect(fixture.called(call), "other window managers: " + call);
+    }
+    expect(!fixture.called("bspc|"), "bspc is not used outside bspwm");
+}
+
+void swayTests(Fixture& fixture) {
+    fixture.reset();
+    setenv("WAYLAND_DISPLAY", "wayland-1", 1);
+    setenv("SWAYSOCK", "/nowhere", 1);
+    const auto tree = [&](const std::string& focused, const std::string& hidden) {
+        const auto window = [&](const std::string& id, const std::string& name, const std::string& type) {
+            return R"({"type":")" + type + R"(","id":)" + id + R"(,"pid":1,"name":"Sample - YouTube","app_id":)" + name + R"(,"focused":)" +
+                   (id == focused ? "true" : "false") + R"(,"window_properties":{"class":"Google-chrome"},"nodes":[],"floating_nodes":[]})";
+        };
+        write(fixture.directory / "tree",
+              R"({"type":"root","focus":[2],"nodes":[{"type":"output","id":9,"focus":[],"nodes":[{"type":"workspace","name":"__i3_scratch","id":8,"focus":[],"nodes":[],"floating_nodes":[)" +
+                  (hidden.empty() ? "" : window(hidden, "\"foot\"", "floating_con")) +
+                  R"(]}]},{"type":"output","id":2,"focus":[4,3],"nodes":[{"type":"workspace","name":"web","id":3,"focus":[12],"nodes":[)" +
+                  window("12", "\"org.mozilla.firefox\"", "con") + R"(]},{"type":"workspace","name":"1","id":4,"focus":[10,11],"nodes":[)" +
+                  window("11", "null", "con") + "," + window("10", "\"foot\"", "con") + "]}]}]}");
+    };
+    tree("10", "");
+    expect(LMDesktop::activeWindow() == "10", "sway: active window");
+    expect(LMDesktop::browserWindow() == "11" && LMDesktop::browserName("11") == "google-chrome", "sway: X11 browser on the current workspace");
+    expect(LMDesktop::browserWindow("1") == "12" && LMDesktop::browserName("12") == "firefox", "sway: ignored workspace");
+    LMDesktop::key("ctrl+shift+enter");
+    expect(fixture.called("wtype|-M|ctrl|-M|shift|-k|Return|-m|ctrl|-m|shift"), "sway: key");
+    expectError([] { LMDesktop::key("a", "11"); }, "the active window has changed", "sway: other window");
+    expectError([] { LMDesktop::browserKey("k"); }, "the active window is not a browser", "sway: no browser");
+    expectError([] { LMDesktop::activateWindow("99"); }, "the window is closed", "sway: closed window");
+    expectError([] { LMDesktop::activateWindow("1] kill"); }, "invalid window id", "sway: injection");
+    expectError([] { LMDesktop::restoreWindow(); }, "there are no minimized windows", "sway: nothing to restore");
+    LMDesktop::typeText("Луна");
+    expect(read(fixture.directory / "clipboard") == "Луна" && fixture.called("wtype|-M|ctrl|-k|v|-m|ctrl"), "sway: text");
+    LMDesktop::scroll(true, 2);
+    LMDesktop::windowClose();
+    LMDesktop::windowMinimize();
+    LMDesktop::windowMaximize();
+    LMDesktop::windowFullscreen();
+    LMDesktop::windowFloat();
+    for (const std::string call : {"seat - cursor press button4; seat - cursor press button4", "[con_id=10] kill", "[con_id=10] move scratchpad",
+                                   "[con_id=10] floating disable, layout tabbed", "[con_id=10] fullscreen toggle",
+                                   "[con_id=10] layout splith, floating toggle"}) {
+        expect(fixture.called("swaymsg|--|" + call), "sway: " + call);
+    }
+    tree("20", "20");
+    LMDesktop::restoreWindow();
+    expect(fixture.called("swaymsg|--|[con_id=20] scratchpad show, floating disable"), "sway: restore");
+    write(fixture.directory / "tree", "oops");
+    expectError([] { static_cast<void>(LMDesktop::activeWindow()); }, "swaymsg: strange answer", "sway: broken answer");
+}
+
+void hyprlandTests(Fixture& fixture) {
+    fixture.reset();
+    setenv("WAYLAND_DISPLAY", "wayland-1", 1);
+    setenv("HYPRLAND_INSTANCE_SIGNATURE", "x", 1);
+    write(fixture.directory / "hypr-activewindow", R"({"address":"0x55aa01"})");
+    write(fixture.directory / "hypr-activeworkspace", R"({"id":3,"name":"3"})");
+    write(fixture.directory / "hypr-clients",
+          R"([{"address":"0x55aa03","class":"firefox","title":"x","focusHistoryID":2,"workspace":{"id":5,"name":"5"}},)"
+          R"({"address":"0x55aa02","class":"foot","title":"y","focusHistoryID":1,"workspace":{"id":-98,"name":"special:minimized"}},)"
+          R"({"address":"0x55aa01","class":"Brave-browser","title":"Sample - YouTube","focusHistoryID":0,"workspace":{"id":3,"name":"3"}}])");
+    expect(LMDesktop::browserWindow() == "0x55aa01" && LMDesktop::browserWindow("3") == "0x55aa03", "Hyprland: browsers");
+    LMDesktop::browserKey("k", true);
+    expect(fixture.called("wtype|-k|k"), "Hyprland: YouTube key");
+    LMDesktop::activateWindow("0x55AA03");
+    LMDesktop::windowMinimize();
+    LMDesktop::windowFullscreen();
+    LMDesktop::restoreWindow();
+    LMDesktop::scroll(false, 3);
+    for (const std::string call : {"hyprctl|dispatch|focuswindow|address:0x55aa03", "hyprctl|dispatch|movetoworkspacesilent|special:minimized,address:0x55aa01",
+                                   "hyprctl|dispatch|fullscreen|0", "hyprctl|dispatch|movetoworkspace|3,address:0x55aa02",
+                                   "ydotool|mousemove|--wheel|-x|0|-y|-3"}) {
+        expect(fixture.called(call), "Hyprland: " + call);
+    }
+    expectError([] { LMDesktop::activateWindow("0x1,exec"); }, "invalid window id", "Hyprland: injection");
+}
+
+void plasmaAndGnomeTests(Fixture& fixture) {
+    fixture.reset();
+    const std::string id = "{0a1b2c3d-0000-1111-2222-333344445555}";
+    setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
+    write(fixture.directory / "kdo-getactivewindow", id);
+    write(fixture.directory / "kdo-search", id);
+    write(fixture.directory / "kdo-getwindowclassname", "org.mozilla.firefox");
+    expect(LMDesktop::activeWindow() == id && LMDesktop::browserWindow() == id, "KDE: windows");
+    LMDesktop::key("ctrl+shift+t", id);
+    LMDesktop::windowMaximize();
+    expect(fixture.called("ydotool|key|29:1|42:1|20:1|20:0|42:0|29:0"), "KDE: key");
+    expect(fixture.called("busctl|--user|call|org.kde.kglobalaccel|/component/kwin|org.kde.kglobalaccel.Component|invokeShortcut|s|Window Maximize"), "KDE: maximize");
+    expectError([] { LMDesktop::windowFloat(); }, "KDE Plasma on Wayland does not let programs do this with windows", "KDE: no float");
+    fixture.reset();
+    setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME", 1);
+    LMDesktop::typeText("Луна");
+    LMDesktop::key("super+F12");
+    expect(read(fixture.directory / "clipboard") == "Луна" && fixture.called("ydotool|key|29:1|47:1|47:0|29:0"), "GNOME: text");
+    expect(fixture.called("ydotool|key|125:1|88:1|88:0|125:0"), "GNOME: key");
+    expectError([] { LMDesktop::key("nosuchkey"); }, "unknown key: nosuchkey", "GNOME: unknown key");
+    expectError([] { static_cast<void>(LMDesktop::activeWindow()); }, "GNOME on Wayland does not let programs do this with windows", "GNOME: no windows");
+    expectError([] { LMDesktop::windowClose(); }, "GNOME on Wayland does not let programs do this with windows", "GNOME: no close");
+    expect(LMDesktop::browserWindow().empty(), "GNOME: no browser window");
+    fixture.reset();
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -247,6 +390,10 @@ int main(int argc, char** argv) {
         browserTests(fixture);
         browserWindowTests(fixture);
         windowTests(fixture);
+        otherWindowManagerTests(fixture);
+        swayTests(fixture);
+        hyprlandTests(fixture);
+        plasmaAndGnomeTests(fixture);
     } catch (const std::exception& error) {
         std::cerr << "Unexpected error: " << error.what() << '\n';
         return 1;
