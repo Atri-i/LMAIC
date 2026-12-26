@@ -335,11 +335,11 @@ LMHttpResponse LMHttp::perform(const LMHttpRequest& request) {
     for (int hop = 0; hop <= lmaic::http::kMaxRedirects; ++hop) {
         Exchange exchange(control, address, post, headers, body);
         const DWORD status = exchange.number(WINHTTP_QUERY_STATUS_CODE);
-        if (request.redirects && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)) {
+        if (request.redirects && status >= 300 && status < 400 && status != 304) {
             if (const auto location = exchange.text(WINHTTP_QUERY_LOCATION); !location.empty()) {
                 Address next = parseUrl(combined(address, location));
                 if (!next.sameOrigin(address)) lmaic::http::dropPrivateHeaders(headers);
-                if (status <= 303 && post) {
+                if (status >= 301 && status <= 303 && post) {
                     post = false;
                     lmaic::http::dropBodyHeaders(headers);
                 }

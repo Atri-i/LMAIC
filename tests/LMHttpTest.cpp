@@ -75,10 +75,11 @@ public:
     }
 
     ~OneShotServer() {
-        lmtest::stopSocket(mSocket);
+        lmtest::wakeSocket(mSocket);
         if (mThread.joinable()) {
             mThread.join();
         }
+        lmtest::releaseSocket(mSocket);
     }
 
     [[nodiscard]] std::string url(std::string_view path = "/") const {
@@ -130,10 +131,12 @@ public:
     PathServer& operator=(const PathServer&) = delete;
 
     ~PathServer() {
-        lmtest::stopSocket(mSocket);
+        lmtest::wakeSocket(mSocket);
         mThread.join();
-        for (const auto client : mClients) lmtest::stopSocket(client);
+        lmtest::releaseSocket(mSocket);
+        for (const auto client : mClients) lmtest::wakeSocket(client);
         for (auto& worker : mWorkers) worker.join();
+        for (const auto client : mClients) lmtest::releaseSocket(client);
     }
 
     [[nodiscard]] std::string address() const { return "127.0.0.1:" + std::to_string(mPort); }
@@ -533,6 +536,11 @@ void notModifiedIsNotFollowed() {
     PathServer server([](lmtest::Socket client, const std::string&) { sendAll(client, "HTTP/1.1 304 X\r\nLocation: /page\r\nETag: \"a\"\r\n\r\n"); });
     const auto response = LMHttp::perform({.url = server.url("/page"), .headers = {"If-None-Match: \"a\""}, .timeout = std::chrono::seconds(5)});
     expect(response.status == 304 && server.requests().size() == 1, "304 with Location is an answer, not a redirect");
+    PathServer choice([](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /start ")) sendAll(client, moved(300, "/page"));
+        else sendAll(client, page("whole"));
+    });
+    expect(LMHttp::perform({.url = choice.url("/start")}).body == "whole", "300 with Location is a redirect on every system");
 }
 
 void errorsHideCredentials() {
