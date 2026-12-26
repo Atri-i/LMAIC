@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <exception>
 #include <limits>
+#include <utility>
 
 struct LMTimer::State {
     LMEventLoop* loop = nullptr;
@@ -81,12 +82,8 @@ LMEventLoop::~LMEventLoop() {
         mHandle->mLoop = nullptr;
     }
     if (tCurrent == this) tCurrent = mPrevious;
-    Node* node = mHead.exchange(nullptr);
-    while (node) {
-        Node* next = node->next;
-        delete node;
-        node = next;
-    }
+    takeTasks();
+    while (mBatch) delete std::exchange(mBatch, mBatch->next);
 }
 
 LMEventLoop* LMEventLoop::current() noexcept { return tCurrent; }
@@ -115,7 +112,9 @@ void LMEventLoop::post(Task task) {
     notify();
 }
 
-void LMEventLoop::schedule(std::shared_ptr<LMTimer::State> state, Clock::time_point due) {
+void LMEventLoop::schedule(std::shared_ptr<LMTimer::State> state, Clock::duration delay) {
+    const auto now = Clock::now();
+    const auto due = delay < Clock::time_point::max() - now ? now + delay : Clock::time_point::max();
     if (isLoopThread()) {
         mTimers.push({ due, mTimerSequence++, std::move(state) });
         return;
@@ -127,14 +126,14 @@ void LMEventLoop::postAfter(Clock::duration delay, Task task) {
     auto state = std::make_shared<LMTimer::State>();
     state->loop = this;
     state->task = std::move(task);
-    schedule(std::move(state), Clock::now() + delay);
+    schedule(std::move(state), delay);
 }
 
 LMTimer LMEventLoop::after(Clock::duration delay, Task task) {
     auto state = std::make_shared<LMTimer::State>();
     state->loop = this;
     state->task = std::move(task);
-    schedule(state, Clock::now() + delay);
+    schedule(state, delay);
     return LMTimer(std::move(state));
 }
 
@@ -144,7 +143,7 @@ LMTimer LMEventLoop::every(Clock::duration interval, Task task) {
     state->loop = this;
     state->task = std::move(task);
     state->interval = interval;
-    schedule(state, Clock::now() + interval);
+    schedule(state, interval);
     return LMTimer(std::move(state));
 }
 
@@ -190,7 +189,7 @@ void LMEventLoop::invoke(const Task& task) noexcept {
 }
 
 int LMEventLoop::pollTimeoutMs(Wait mode) const {
-    if (mode == Wait::None || mHead.load(std::memory_order_acquire) != nullptr || mNotified.load()) return 0;
+    if (mode == Wait::None || mBatch || mHead.load(std::memory_order_acquire) != nullptr || mNotified.load()) return 0;
     auto wait = mMaxWait;
     if (mode == Wait::Bounded && wait.count() < 0) wait = std::chrono::milliseconds(100);
     if (!mTimers.empty()) {
@@ -203,7 +202,7 @@ int LMEventLoop::pollTimeoutMs(Wait mode) const {
     return static_cast<int>(std::min<std::chrono::milliseconds::rep>(wait.count(), std::numeric_limits<int>::max()));
 }
 
-void LMEventLoop::runTasks() {
+void LMEventLoop::takeTasks() noexcept {
     Node* list = mHead.exchange(nullptr, std::memory_order_acquire);
     Node* ordered = nullptr;
     while (list) {
@@ -212,11 +211,16 @@ void LMEventLoop::runTasks() {
         ordered = list;
         list = next;
     }
-    while (ordered) {
-        Node* next = ordered->next;
-        invoke(ordered->task);
-        delete ordered;
-        ordered = next;
+    Node** end = &mBatch;
+    while (*end) end = &(*end)->next;
+    *end = ordered;
+}
+
+void LMEventLoop::runTasks() {
+    takeTasks();
+    while (mBatch) {
+        const std::unique_ptr<Node> node(std::exchange(mBatch, mBatch->next));
+        invoke(node->task);
     }
 }
 
@@ -228,10 +232,11 @@ void LMEventLoop::runTimers() {
         auto& state = *entry.state;
         if (state.cancelled) continue;
         if (state.interval > Clock::duration::zero()) {
-            auto next = entry.due + state.interval;
-            if (next <= now) next = now + state.interval;
-            mTimers.push({ next, mTimerSequence++, entry.state });
+            entry.due += state.interval;
+            if (entry.due <= now) entry.due = now + state.interval;
+            entry.sequence = mTimerSequence++;
             invoke(state.task);
+            if (!state.cancelled) mTimers.push(std::move(entry));
         } else {
             state.fired = true;
             auto task = std::move(state.task);
@@ -289,12 +294,12 @@ bool LMEventLoop::iterate(Wait mode) {
     }
 
     mNotified = false;
-    ++mIterations;
+    const auto round = ++mIterations;
 
-    const bool hadTasks = mHead.load(std::memory_order_acquire) != nullptr;
+    const bool hadTasks = mBatch || mHead.load(std::memory_order_acquire) != nullptr;
     runTasks();
     runTimers();
-    for (std::size_t i = 0; ready > 0 && i < watches.size(); ++i) {
+    for (std::size_t i = 0; ready > 0 && mIterations == round && i < watches.size(); ++i) {
         const short revents = fds[i + 1].revents;
         if (revents == 0 || watches[i]->cancelled) continue;
         auto& w = *watches[i];
@@ -306,14 +311,14 @@ bool LMEventLoop::iterate(Wait mode) {
 
 void LMEventLoop::run() {
     if (!isLoopThread()) throw LMException("LMEventLoop: run() called from a foreign thread");
-    mRunning = true;
+    const bool nested = mRunning.exchange(true);
     while (!mStopRequested.exchange(false)) iterate(Wait::Forever);
-    mRunning = false;
+    mRunning = nested;
 }
 
 void LMEventLoop::stop() noexcept {
     mStopRequested = true;
-    if (!isLoopThread()) notify();
+    notify();
 }
 
 void LMEventLoop::runFor(Clock::duration duration) {

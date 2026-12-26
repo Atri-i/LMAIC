@@ -1,9 +1,12 @@
 // LMAIC framework
 #include <LMAIC/LMEventLoop.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -275,6 +278,169 @@ void idleLoopSleeps() {
     expect(spins < 20, "idle loop does not spin: " + std::to_string(spins));
 }
 
+void negativeMaxWaitMeansNoLimit() {
+    LMEventLoop loop;
+    loop.setMaxWait(10ms);
+    loop.setMaxWait(-5s);
+    loop.runFor(200ms);
+    expect(loop.iterations() < 5, "negative max wait restores the unlimited sleep: " + std::to_string(loop.iterations()));
+}
+
+void waitNested(LMEventLoop& loop, const std::function<bool()>& done) {
+    const auto limit = LMEventLoop::Clock::now() + 1s;
+    loop.runUntil([&] { return done() || LMEventLoop::Clock::now() > limit; });
+}
+
+void nestedLoopRunsTheRestOfTheBatch() {
+    LMEventLoop loop;
+    std::string order;
+    loop.post([&] {
+        order += 'a';
+        loop.post([&] { order += 'e'; });
+        waitNested(loop, [&] { return order.find('e') != std::string::npos; });
+        order += 'A';
+    });
+    loop.post([&] { order += 'b'; });
+    loop.post([&] {
+        order += 'c';
+        waitNested(loop, [&] { return order.find('d') != std::string::npos; });
+        order += 'C';
+    });
+    loop.post([&] { order += 'd'; });
+    loop.iteration();
+    expect(order == "abcdeCA", "nested loop continues the batch in order: " + order);
+
+    order.clear();
+    loop.post([&] { loop.drain(); order += 'A'; });
+    loop.post([&] { order += 'b'; });
+    loop.drain();
+    expect(order == "bA", "nested drain continues the batch: " + order);
+}
+
+void nestedLoopKeepsEveryTask() {
+    const auto token = std::make_shared<int>(0);
+    int ran = 0;
+    {
+        LMEventLoop loop;
+        loop.post([&, token] {
+            loop.post([&, token] { ++ran; });
+            waitNested(loop, [&] { return ran == 4; });
+            throw std::runtime_error("after a nested loop");
+        });
+        loop.post([&, token] { ++ran; throw std::runtime_error("inside a nested loop"); });
+        loop.post([&, token] { ++ran; loop.stop(); });
+        loop.post([&, token] { ++ran; });
+        loop.run();
+        expect(ran == 4, "no task lost: " + std::to_string(ran));
+        expect(loop.taskErrors() == 2, "nested errors counted");
+        expect(token.use_count() == 1, "finished tasks are freed");
+        loop.post([&, token] { ++ran; });
+    }
+    expect(ran == 4 && token.use_count() == 1, "queued tasks are freed with the loop");
+}
+
+void nestedRunKeepsRunning() {
+    LMEventLoop loop;
+    bool running = false;
+    loop.post([&] {
+        loop.post([&] { loop.stop(); });
+        loop.run();
+        running = loop.running();
+        loop.stop();
+    });
+    loop.run();
+    expect(running && !loop.running(), "outer run is still running after a nested one");
+}
+
+void nestedLoopInsideTimer() {
+    LMEventLoop loop;
+    int depth = 0;
+    int deepest = 0;
+    int ticks = 0;
+    bool other = false;
+    bool sawOther = false;
+    auto tick = loop.every(5ms, [&] {
+        deepest = std::max(deepest, ++depth);
+        ++ticks;
+        if (depth < 5) {
+            const auto until = LMEventLoop::Clock::now() + 30ms;
+            waitNested(loop, [&] { return LMEventLoop::Clock::now() > until; });
+            sawOther = sawOther || other;
+        }
+        --depth;
+    });
+    loop.postAfter(5ms, [&] { other = true; });
+    std::this_thread::sleep_for(10ms);
+    loop.runUntil([&] { return ticks >= 3 && depth == 0; });
+    expect(deepest == 1, "repeating timer is not entered again: " + std::to_string(deepest));
+    expect(sawOther, "timer due in the same step fires in the nested loop");
+
+    int selfCancelled = 0;
+    LMTimer self;
+    self = loop.every(2ms, [&] {
+        ++selfCancelled;
+        self.cancel();
+        const auto until = LMEventLoop::Clock::now() + 10ms;
+        waitNested(loop, [&] { return LMEventLoop::Clock::now() > until; });
+    });
+    tick.cancel();
+    loop.runFor(30ms);
+    expect(selfCancelled == 1, "timer cancelled before a nested loop");
+}
+
+void nestedLoopInsideWatch() {
+    LMEventLoop loop;
+    const auto first = lmtest::connectedPair();
+    const auto second = lmtest::connectedPair();
+    char byte = 0;
+    int calls[2] = {};
+    auto a = loop.watch(first.first, POLLIN, [&](short) {
+        static_cast<void>(::recv(first.first, &byte, 1, 0));
+        ++calls[0];
+        waitNested(loop, [&] { return calls[1] > 0; });
+    });
+    auto b = loop.watch(second.first, POLLIN, [&](short) {
+        if (++calls[1] == 1) static_cast<void>(::recv(second.first, &byte, 1, 0));
+    });
+    ::send(first.second, "x", 1, lmtest::kSendFlags);
+    ::send(second.second, "x", 1, lmtest::kSendFlags);
+    std::this_thread::sleep_for(20ms);
+    loop.iteration();
+    loop.drain();
+    expect(calls[0] == 1 && calls[1] == 1, "events handled by a nested loop are not repeated: " + std::to_string(calls[1]));
+    ::send(second.second, "x", 1, lmtest::kSendFlags);
+    std::this_thread::sleep_for(20ms);
+    loop.iteration();
+    expect(calls[1] == 2, "watch still works after a nested loop");
+    a.cancel();
+    b.cancel();
+    for (const auto socket : {first.first, first.second, second.first, second.second}) lmtest::closeSocket(socket);
+}
+
+void stopFromHook() {
+    LMEventLoop loop;
+    auto hook = loop.beforeWait([&] {
+        loop.stop();
+        return false;
+    });
+    std::thread rescue([handle = loop.handle()] {
+        std::this_thread::sleep_for(500ms);
+        handle->post([] {});
+    });
+    const auto start = LMEventLoop::Clock::now();
+    loop.run();
+    expect(LMEventLoop::Clock::now() - start < 400ms, "stop from a hook does not sleep");
+    rescue.join();
+}
+
+void hugeDelayNeverFires() {
+    LMEventLoop loop;
+    bool fired = false;
+    auto timer = loop.after(LMEventLoop::Clock::duration::max(), [&] { fired = true; });
+    loop.runFor(10ms);
+    expect(!fired && timer.active(), "longest delay does not overflow");
+}
+
 }
 
 int main() {
@@ -296,6 +462,14 @@ int main() {
     idleRunWaitsForDeadline();
     idleRunWakesForPost();
     idleLoopSleeps();
+    negativeMaxWaitMeansNoLimit();
+    nestedLoopRunsTheRestOfTheBatch();
+    nestedLoopKeepsEveryTask();
+    nestedRunKeepsRunning();
+    nestedLoopInsideTimer();
+    nestedLoopInsideWatch();
+    stopFromHook();
+    hugeDelayNeverFires();
     if (gFailures == 0) std::cout << "LMEventLoop: all tests passed\n";
     return gFailures == 0 ? 0 : 1;
 }

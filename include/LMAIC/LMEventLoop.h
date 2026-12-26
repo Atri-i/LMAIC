@@ -107,7 +107,7 @@ public:
     bool isLoopThread() const noexcept { return std::this_thread::get_id() == mOwner; }
     bool running() const noexcept { return mRunning.load(); }
     void setMaxWait(std::chrono::milliseconds maxWait) noexcept {
-        mMaxWait = maxWait < maxWait.zero() ? maxWait.zero() : maxWait;
+        mMaxWait = maxWait < maxWait.zero() ? std::chrono::milliseconds(-1) : maxWait;
     }
 
     std::uint64_t iterations() const noexcept { return mIterations.load(); }
@@ -129,9 +129,10 @@ private:
     };
 
     void notify() noexcept;
+    void takeTasks() noexcept;
     void runTasks();
     void runTimers();
-    void schedule(std::shared_ptr<LMTimer::State> state, Clock::time_point due);
+    void schedule(std::shared_ptr<LMTimer::State> state, Clock::duration delay);
     void addWatch(std::shared_ptr<LMWatch::State> state);
     void invoke(const Task& task) noexcept;
     enum class Wait { Forever, Bounded, None };
@@ -142,10 +143,10 @@ private:
     std::thread::id mOwner;
     std::unique_ptr<lmaic::platform::Waiter> mWaiter;
     std::atomic<Node*> mHead = nullptr;
+    Node* mBatch = nullptr;
     std::atomic_bool mNotified = false;
     std::atomic_bool mRunning = false;
     std::atomic_bool mStopRequested = false;
-    // Only manual steps need a periodic return to recheck external predicates.
     std::chrono::milliseconds mMaxWait { -1 };
     std::priority_queue<TimerEntry, std::vector<TimerEntry>, std::greater<>> mTimers;
     std::uint64_t mTimerSequence = 0;
