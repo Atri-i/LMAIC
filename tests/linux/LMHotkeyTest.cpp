@@ -584,6 +584,8 @@ int main() {
     handlerExceptionsAreLogged();
     restartFromHandler();
 
+    // Xvfb restarts when its last client leaves and refuses connections for a moment.
+    Display* const connection = XOpenDisplay(nullptr);
     if (lmaic::hotkey::displayAvailable()) {
         startStopIsQuick();
         conflictIsReported();
@@ -595,6 +597,7 @@ int main() {
     } else {
         std::cout << "no X display, display tests skipped\n";
     }
+    if (connection) XCloseDisplay(connection);
 
     if (gFailures == 0) {
         std::cout << "LMHotkey tests passed\n";
