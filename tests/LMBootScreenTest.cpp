@@ -2,6 +2,7 @@
 #include <LMAIC/LMBootScreen.h>
 
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -94,6 +95,18 @@ int main() {
     many.framework.resize(40);
     expect(!LMBootScreen::render(many, false).empty(), "extra modules are ignored");
     expect(!LMBootScreen::render({}, false).empty(), "empty frame");
+    for (const double strange : {1.7e9, 1e300, -5.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        auto frame = sample(LMBootState::Ready, strange);
+        frame.bus = strange;
+        frame.time = strange;
+        expect(!LMBootScreen::render(frame, true).empty(), "strange numbers are safe");
+    }
+    auto today = sample(LMBootState::Ready, 1);
+    today.time = 1.7e9;
+    auto start = today;
+    start.time = 0;
+    expect(count(LMBootScreen::render(today, true), "38;2;255;255;255m") > 0 && LMBootScreen::render(today, false) == LMBootScreen::render(start, false),
+           "time may count from 1970");
     expect(LMBootScreen::renderLine({"Модули", "28", LMBootState::Ready, 1}, false) == "● Модули: 28", "list line");
 
     if (gFailures == 0) std::cout << "LMBootScreen: all tests passed\n" << ready << framework;

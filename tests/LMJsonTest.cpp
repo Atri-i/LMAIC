@@ -73,6 +73,7 @@ void roundTrip() {
 void numbers() {
     expect(LMJson::parse("10").dump() == "10", "integer dump");
     expect(LMJson::parse("-0").asInt() == 0, "negative zero integer");
+    expect(std::signbit(LMJson::parse(LMJson(-0.0).dump()).asNumber()), "negative zero keeps its sign");
     expect(LMJson::parse("1.0").dump() == "1", "integral double without .0");
     expect(LMJson::parse("0.1").dump() == "0.1", "shortest double");
     expect(LMJson::parse("1e3").asInt() == 1000, "exponent");

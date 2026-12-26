@@ -137,6 +137,9 @@ int main() {
     expect(LMString::utf8Substr("Привет", 4) == "ет", "utf8Substr tail");
     expect(LMString::fromUtf32(LMString::toUtf32("Мир 🌙 a")) == "Мир 🌙 a", "utf32 round trip");
     expect(LMString::toUtf32("я").size() == 1, "utf32 code point");
+    expect(LMString::toUtf32("\xE2" "A") == U"\uFFFD" U"A", "text after a broken character at the end stays");
+    expect(LMString::toUtf32("a\xE2\x82") == U"a\uFFFD", "a cut off character");
+    expect(LMString::toUtf32("\xED\xA0\x80|\xF7\xBF\xBF\xBF") == U"\uFFFD|\uFFFD", "code points outside Unicode");
     expect(LMString::format("{} + {} = {}", 1, std::string("2"), 3.5) == "1 + 2 = 3.5", "format");
     expect(LMString::formatNamed("Hi {NAME}, {{ok}} {NAME}", {{"NAME", "Luna"}}) == "Hi Luna, {ok} Luna", "formatNamed");
     bool threw = false;

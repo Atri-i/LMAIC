@@ -36,6 +36,7 @@ void resultJsonIsParsed() {
            "quote and backslash escapes decoded");
     expect(extractJsonString(R"({"text":"при"})", "text") == "при", "\\u escapes decoded to utf-8");
     expect(extractJsonString(R"({"text":"😀"})", "text") == "\xF0\x9F\x98\x80", "surrogate pair decoded");
+    expect(extractJsonString("{\"text\":\"a\\ud83d b\"}", "text") == "a\xEF\xBF\xBD b", "half of a surrogate pair stays valid utf-8");
     expect(extractJsonString(R"({"note":"text","text":"real"})", "text") == "real", "key not matched inside a value");
     expect(!extractJsonString(R"({"partial":"x"})", "text"), "missing key gives nullopt");
     expect(!extractJsonString(R"({"text":"broken)", "text"), "unterminated string gives nullopt");

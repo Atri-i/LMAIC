@@ -187,10 +187,7 @@ std::u32string toUtf32(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
         const auto lead = static_cast<unsigned char>(text[i]);
         const auto length = sequenceLength(lead);
-        if (i + length > text.size()) {
-            out.push_back(U'�');
-            break;
-        }
+        const auto present = std::min(length, text.size() - i);
         char32_t point = 0;
         bool valid = true;
         switch (length) {
@@ -199,7 +196,7 @@ std::u32string toUtf32(std::string_view text) {
             case 3: point = lead & 0x0F; break;
             default: point = lead & 0x07; break;
         }
-        for (std::size_t k = 1; k < length; ++k) {
+        for (std::size_t k = 1; k < present; ++k) {
             const auto c = static_cast<unsigned char>(text[i + k]);
             if ((c & 0xC0) != 0x80) {
                 valid = false;
@@ -211,6 +208,10 @@ std::u32string toUtf32(std::string_view text) {
             out.push_back(U'�');
             i += 1;
             continue;
+        }
+        // Cut off by the end of the text, half of a surrogate pair or outside Unicode.
+        if (present < length || (point >= 0xD800 && point <= 0xDFFF) || point > 0x10FFFF) {
+            point = U'�';
         }
         out.push_back(point);
         i += length;

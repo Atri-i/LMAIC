@@ -477,6 +477,10 @@ void dumpDouble(std::string& out, double value) {
         out += "null";
         return;
     }
+    if (value == 0 && std::signbit(value)) {
+        out += "-0.0";
+        return;
+    }
     char buffer[64];
     const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
     out.append(buffer, ec == std::errc{} ? ptr : buffer);

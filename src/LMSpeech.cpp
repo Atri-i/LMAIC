@@ -248,7 +248,8 @@ std::optional<std::string> readString(std::string_view json, size_t& pos) {
                     pos += 6;
                 }
             }
-            appendUtf8(out, *code);
+            // Half of a surrogate pair is not a character.
+            appendUtf8(out, *code >= 0xd800 && *code < 0xe000 ? 0xfffd : *code);
             break;
         }
         default:

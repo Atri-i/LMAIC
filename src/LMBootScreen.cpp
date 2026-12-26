@@ -160,8 +160,18 @@ const std::vector<Slot>& frameworkSlots() {
     return all;
 }
 
+// NaN counts as 0.
+double part01(double value) {
+    return value > 0 ? std::min(value, 1.0) : 0;
+}
+
+// The step of an animation that repeats after the given number of steps, for any time.
+int stepOf(double steps, int cycle) {
+    return std::isfinite(steps) ? static_cast<int>(std::fmod(steps, cycle)) : 0;
+}
+
 double linked(const LMBootModule& module) {
-    return std::clamp(module.link, 0.0, 1.0);
+    return part01(module.link);
 }
 
 double share(const std::vector<LMBootModule>& modules, std::size_t limit) {
@@ -179,7 +189,7 @@ void drawModule(Grid& grid, const Slot& slot, const LMBootModule& module, Rgb ac
     const bool failed = module.state == LMBootState::Failed;
     const auto length = static_cast<int>(slot.path.size());
     const int filled = ready ? static_cast<int>(std::floor(link * length)) : 0;
-    const int pulse = ready && done && !frame.still ? static_cast<int>(frame.time * 9) % (length + 14) : -1;
+    const int pulse = ready && done && !frame.still ? stepOf(frame.time * 9, length + 14) : -1;
     for (int i = 0; i < length; ++i) {
         const auto& p = slot.path[static_cast<std::size_t>(i)];
         const bool lit = i < filled;
@@ -253,13 +263,13 @@ void drawBar(Grid& grid, int x, int y, int width, double part) {
 }
 
 void drawBus(Grid& grid, const LMBootFrame& frame) {
-    const double bus = std::clamp(frame.bus, 0.0, 1.0);
+    const double bus = part01(frame.bus);
     constexpr int length = kCoreLeft - kFrameworkRight + 1;
     for (std::size_t line = 0; line < kBusRows.size(); ++line) {
         const double own = std::clamp(bus * 1.6 - 0.2 * static_cast<double>(line), 0.0, 1.0);
         const int filled = static_cast<int>(std::floor(own * length));
         const int pulse = own >= 1 && !frame.still
-                              ? static_cast<int>(frame.time * 10 + static_cast<double>(line) * 5) % (length + 13) : -1;
+                              ? stepOf(frame.time * 10 + static_cast<double>(line) * 5, length + 13) : -1;
         const Rgb color = mix(kTop, kBottom, static_cast<double>(line) / (kBusRows.size() - 1));
         for (int i = 0; i < length; ++i) {
             const bool lit = i < filled;
@@ -305,7 +315,7 @@ std::string render(const LMBootFrame& frame, bool color) {
     drawBox(grid, kFrameworkLeft, kFrameworkRight, 0.15 + 0.85 * framework);
     drawLetters(grid, kFrameworkLeft + 2, 4, kFrameworkLetters, framework, frame);
     drawBar(grid, kFrameworkLeft + 2, 13, 11, framework);
-    drawBox(grid, kCoreLeft, kCoreRight, 0.3 * std::clamp(frame.bus, 0.0, 1.0) + 0.7 * core);
+    drawBox(grid, kCoreLeft, kCoreRight, 0.3 * part01(frame.bus) + 0.7 * core);
     drawLetters(grid, kCoreLeft + 2, 7, kCoreLetters, core, frame);
     drawBar(grid, kCoreLeft + 2, 13, 21, core);
     const auto label = static_cast<int>(utf8Chars(frame.label).size());
