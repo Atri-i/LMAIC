@@ -138,7 +138,7 @@ Windows builds and all options: [Building](docs/en/Building.md).
 - **Linux:** built and tested with GCC 14 and Clang 22.
 - **Windows:** built and tested on Windows Server by GitHub with GCC from MSYS2. Cross-building from Linux with MinGW-w64 works too.
 - **Visual Studio:** not tried yet.
-- **CI:** the [workflow](.github/workflows/ci.yml) builds and tests on Ubuntu and on Windows (MSYS2 UCRT64).
+- **CI:** the [workflow](.github/workflows/ci.yml) builds and tests on Ubuntu and on Windows (MSYS2 UCRT64)
   after every change; the badge above shows the current state.
 
 What differs between the systems: [Platforms](docs/en/Platforms.md).

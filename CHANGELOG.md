@@ -2,6 +2,15 @@
 
 [Main page](README.md) · [Русский](CHANGELOG.ru.md)
 
+## Unreleased
+
+- `LMJson` reads objects with very many keys quickly: the time no longer grows with the square of their number.
+- `LMJson` reads numbers too close to zero, such as `1e-400`, as 0 instead of refusing them.
+- `LMJson::save` returns `false` for values deeper than 512 levels and keeps the old file; before, it wrote a file that `load` refused.
+- `LMHotkey` on Linux: `stop()` and then `start()` inside a handler no longer switch the hotkeys off.
+- `LMImage::resized` no longer reads outside the picture when a side is longer than 16 million pixels.
+- `LMImage` throws `std::length_error` for a size that does not fit into memory addresses; before, `setPixel` could write to a wrong address.
+
 ## 0.2.1 (2026-12-26)
 
 This version fixes the bugs that were found in 0.2.0. Please update: some of them could crash a program.
