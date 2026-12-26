@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -55,12 +56,16 @@ std::string number(T value) {
     if constexpr (std::is_same_v<bool, std::decay_t<T>>) {
         return value ? "true" : "false";
     } else {
-        auto text = std::to_string(value);
         if constexpr (std::is_floating_point_v<std::decay_t<T>>) {
+            char buffer[std::numeric_limits<std::decay_t<T>>::max_exponent10 + 16];
+            const auto end = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 6).ptr;
+            std::string text(buffer, end);
             text.erase(text.find_last_not_of('0') + 1, std::string::npos);
             text.erase(text.find_last_not_of('.') + 1, std::string::npos);
+            return text;
+        } else {
+            return std::to_string(value);
         }
-        return text;
     }
 }
 

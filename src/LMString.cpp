@@ -4,69 +4,53 @@
 #include <LMAIC/LMException.h>
 
 #include <algorithm>
+#include <charconv>
 #include <limits>
+#include <type_traits>
 
 namespace {
 
 template <typename T>
-std::optional<T> parseNumber(std::string_view text) noexcept {
-    if (text.empty()) return std::nullopt;
-    T value = 0;
-    T previous = 0;
+std::optional<T> parseInteger(std::string_view text) noexcept {
+    int base = 10;
     bool negative = false;
-    if constexpr (std::is_integral_v<T>) {
-        if (text.starts_with("0x") || text.starts_with("0X")) {
-            for (const char c : text.substr(2)) {
-                value *= 16;
-                if (value < previous) return std::nullopt;
-                previous = value;
-                if (c >= '0' && c <= '9') value += c - '0';
-                else if (c >= 'a' && c <= 'f') value += c - 'a' + 10;
-                else if (c >= 'A' && c <= 'F') value += c - 'A' + 10;
-                else return std::nullopt;
-            }
-        } else {
-            auto i = text.begin();
-            if (*i == '-') {
-                negative = true;
-                ++i;
-            }
-            if (i == text.end()) return std::nullopt;
-            for (; i != text.end(); ++i) {
-                const char c = *i;
-                if (c < '0' || c > '9') return std::nullopt;
-                value *= 10;
-                if (value < previous) return std::nullopt;
-                previous = value;
-                value += c - '0';
-            }
-        }
-    } else {
-        bool fractional = false;
-        double power = 0.1;
-        auto i = text.begin();
-        if (*i == '-') {
-            negative = true;
-            ++i;
-        }
-        for (; i != text.end(); ++i) {
-            const char c = *i;
-            if (c >= '0' && c <= '9') {
-                const T digit = c - '0';
-                if (fractional) {
-                    value += digit * power;
-                    power *= 0.1;
-                } else {
-                    value = value * 10 + digit;
-                }
-            } else if (c == '.' && !fractional) {
-                fractional = true;
-            } else {
-                return std::nullopt;
-            }
-        }
+    if (text.starts_with("0x") || text.starts_with("0X")) {
+        text.remove_prefix(2);
+        if (text.empty()) return T{0};
+        base = 16;
+    } else if (text.starts_with('-')) {
+        text.remove_prefix(1);
+        negative = true;
     }
-    return negative ? static_cast<T>(-value) : value;
+    std::uint64_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, base);
+    if (error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
+    auto limit = static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+    if (negative) limit = std::is_signed_v<T> ? limit + 1 : 0;
+    if (value > limit) return std::nullopt;
+    return static_cast<T>(negative ? 0 - value : value);
+}
+
+template <typename T>
+std::optional<T> parseReal(std::string_view text) noexcept {
+    if (text.empty()) return std::nullopt;
+    const auto digits = text.substr(text.starts_with('-') ? 1 : 0);
+    const auto point = digits.find('.');
+    if (digits.find_first_not_of("0123456789.") != std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto whole = digits.substr(0, point);
+    const auto fraction = point == std::string_view::npos ? std::string_view{} : digits.substr(point + 1);
+    if (fraction.find('.') != std::string_view::npos) return std::nullopt;
+    T value = 0;
+    const T zero = text.starts_with('-') ? -T{0} : T{0};
+    if (whole.empty() && fraction.empty()) return zero;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::fixed);
+    if (error == std::errc::result_out_of_range) {
+        return whole.find_first_not_of('0') == std::string_view::npos ? std::optional<T>(zero) : std::nullopt;
+    }
+    if (error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
+    return value;
 }
 
 std::size_t sequenceLength(unsigned char lead) noexcept {
@@ -169,12 +153,12 @@ std::string& removeAll(std::string& text, std::string_view sequence) {
     return replaceAllIn(text, sequence, {});
 }
 
-std::optional<std::int32_t> toInt(std::string_view text) noexcept { return parseNumber<std::int32_t>(text); }
-std::optional<std::int64_t> toLong(std::string_view text) noexcept { return parseNumber<std::int64_t>(text); }
-std::optional<std::uint32_t> toUInt(std::string_view text) noexcept { return parseNumber<std::uint32_t>(text); }
-std::optional<std::uint64_t> toULong(std::string_view text) noexcept { return parseNumber<std::uint64_t>(text); }
-std::optional<float> toFloat(std::string_view text) noexcept { return parseNumber<float>(text); }
-std::optional<double> toDouble(std::string_view text) noexcept { return parseNumber<double>(text); }
+std::optional<std::int32_t> toInt(std::string_view text) noexcept { return parseInteger<std::int32_t>(text); }
+std::optional<std::int64_t> toLong(std::string_view text) noexcept { return parseInteger<std::int64_t>(text); }
+std::optional<std::uint32_t> toUInt(std::string_view text) noexcept { return parseInteger<std::uint32_t>(text); }
+std::optional<std::uint64_t> toULong(std::string_view text) noexcept { return parseInteger<std::uint64_t>(text); }
+std::optional<float> toFloat(std::string_view text) noexcept { return parseReal<float>(text); }
+std::optional<double> toDouble(std::string_view text) noexcept { return parseReal<double>(text); }
 
 std::size_t utf8Length(std::string_view text) noexcept {
     std::size_t count = 0;
