@@ -60,6 +60,10 @@ std::string number(T value) {
             char buffer[std::numeric_limits<std::decay_t<T>>::max_exponent10 + 16];
             const auto end = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 6).ptr;
             std::string text(buffer, end);
+            if (std::is_same_v<std::decay_t<T>, long double> && text.back() >= '0' && text.back() <= '9') {
+                const auto whole = text.find_last_of("0123456789", text.size() - 7) + 1;
+                text.replace(whole, text.size() - 6 - whole, ".");
+            }
             text.erase(text.find_last_not_of('0') + 1, std::string::npos);
             text.erase(text.find_last_not_of('.') + 1, std::string::npos);
             return text;

@@ -16,7 +16,6 @@ std::optional<T> parseInteger(std::string_view text) noexcept {
     bool negative = false;
     if (text.starts_with("0x") || text.starts_with("0X")) {
         text.remove_prefix(2);
-        if (text.empty()) return T{0};
         base = 16;
     } else if (text.starts_with('-')) {
         text.remove_prefix(1);
@@ -43,8 +42,8 @@ std::optional<T> parseReal(std::string_view text) noexcept {
     const auto fraction = point == std::string_view::npos ? std::string_view{} : digits.substr(point + 1);
     if (fraction.find('.') != std::string_view::npos) return std::nullopt;
     T value = 0;
+    if (whole.empty() && fraction.empty()) return std::nullopt;
     const T zero = text.starts_with('-') ? -T{0} : T{0};
-    if (whole.empty() && fraction.empty()) return zero;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::fixed);
     if (error == std::errc::result_out_of_range) {
         return whole.find_first_not_of('0') == std::string_view::npos ? std::optional<T>(zero) : std::nullopt;

@@ -37,15 +37,15 @@ void integerLimits() {
     expect(toInt("0x7fffffff") == 2147483647 && !toInt("0x80000000") && !toInt("0x100000001"), "toInt hex limits");
     expect(toUInt("0XfFfFfFfF") == 4294967295u && !toUInt("0x100000000"), "toUInt hex limits");
     expect(toULong("0xffffffffffffffff") == std::numeric_limits<std::uint64_t>::max() && !toULong("0x10000000000000000"), "toULong hex limits");
-    expect(toInt("0x") == 0 && toInt("007") == 7 && toInt("00000000000000000000000000012") == 12, "accepted forms are kept");
-    expect(!toInt("") && !toInt("-") && !toInt("--5") && !toInt("-0x10") && !toInt("0x-1") && !toInt("0x0x1") && !toInt("12a") && !toInt("+1"), "refused forms are kept");
+    expect(toInt("007") == 7 && toInt("00000000000000000000000000012") == 12, "accepted forms are kept");
+    expect(!toInt("") && !toInt("-") && !toInt("0x") && !toULong("0X") && !toInt("--5") && !toInt("-0x10") && !toInt("0x-1") && !toInt("0x0x1") && !toInt("12a") && !toInt("+1"), "refused forms are kept");
 }
 
 void realLimits() {
     using namespace LMString;
     expect(toDouble("0.3") == 0.3 && toDouble("-123.456") == -123.456 && toFloat("0.7") == 0.7f, "nearest value");
-    expect(toDouble("5.") == 5.0 && toDouble(".5") == 0.5 && toDouble("-.5") == -0.5 && toDouble(".") == 0.0, "accepted real forms are kept");
-    expect(!toDouble("") && !toDouble("1.2.3") && !toDouble("inf") && !toDouble("nan") && !toDouble("1e5") && !toDouble("+1") && !toDouble("--1") && !toDouble("0x1"), "refused real forms are kept");
+    expect(toDouble("5.") == 5.0 && toDouble(".5") == 0.5 && toDouble("-.5") == -0.5, "accepted real forms are kept");
+    expect(!toDouble("") && !toDouble(".") && !toDouble("-") && !toDouble("-.") && !toFloat(".") && !toDouble("1.2.3") && !toDouble("inf") && !toDouble("nan") && !toDouble("1e5") && !toDouble("+1") && !toDouble("--1") && !toDouble("0x1"), "refused real forms are kept");
     expect(!toDouble("1" + std::string(400, '0')) && !toFloat("1" + std::string(39, '0')), "real overflow");
     expect(!toDouble("-1" + std::string(400, '0')), "negative real overflow");
     expect(toDouble("0." + std::string(400, '0') + "1") == 0.0, "tiny real is zero");
@@ -70,7 +70,14 @@ void numberIgnoresLocale() {
         const auto single = static_cast<float>(std::isfinite(value) ? std::fmin(value, 1e38) : value);
         expect(LMString::number(single) == reference(static_cast<double>(single)), "number of a float equals %f: " + LMString::number(single));
     }
-    expect(LMString::number(1.25L) == "1.25", "number of a long double");
+    for (const long double value : {1.25L, -0.1L, 0.0L, 100.0L, std::numeric_limits<long double>::lowest(), std::numeric_limits<long double>::infinity()}) {
+        const auto text = LMString::number(value);
+        expect(value != 1.25L || text == "1.25", "number of a long double: " + text);
+        expect(value != -0.1L || text == "-0.1", "number of a long double: " + text);
+        expect(value != 0.0L || text == "0", "number of a long double: " + text);
+        expect(value != 100.0L || text == "100", "number of a long double: " + text);
+        expect(text.find_first_not_of("0123456789.-") == std::string::npos || text == "inf", "number of a long double: " + text);
+    }
     bool found = false;
     for (const char* name : {"de_DE.UTF-8", "ru_RU.UTF-8", "fr_FR.UTF-8", "de-DE", "German"}) {
         if (!std::setlocale(LC_ALL, name)) continue;
@@ -78,7 +85,7 @@ void numberIgnoresLocale() {
         std::snprintf(probe, sizeof(probe), "%.1f", 1.5);
         if (std::string(probe) != "1,5") continue;
         found = true;
-        expect(LMString::number(1.5) == "1.5" && LMString::number(2.0) == "2" && LMString::number(1.5L) == "1.5", "number ignores setlocale");
+        expect(LMString::number(1.5) == "1.5" && LMString::number(2.0) == "2" && LMString::number(1.5L) == "1.5" && LMString::number(-0.1L) == "-0.1", "number ignores setlocale");
         expect(LMString::toDouble("1.5") == 1.5 && !LMString::toDouble("1,5"), "toDouble ignores setlocale");
         break;
     }

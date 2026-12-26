@@ -123,7 +123,7 @@ int main() {
 - `trim` returns a view of your text. If the source is temporary, copy the result: `std::string(LMString::trim(text))`.
 - Number functions accept digits, a leading `-`, and `0x` for integers. They refuse spaces, `+`, and exponents such as `1e5`.
 - A number that does not fit the type gives `std::nullopt`: `toInt("2147483648")`, `toUInt("-5")`, a `toDouble` text with 400 digits.
-  Very short input slips through: `toInt("0x")` and `toDouble(".")` give 0.
+  So does a text without a single digit: `toInt("0x")`, `toDouble(".")`, `toDouble("-")`.
 - `toFloat` and `toDouble` give the nearest possible value. The decimal point is always `.`, whatever `setlocale` says.
 - `number` keeps at most 6 digits after the point: `number(0.0000001)` is `0`. The point is always `.`, whatever `setlocale` says.
 - UTF-8 functions count code points. An emoji or a letter with a separate accent can take several.
