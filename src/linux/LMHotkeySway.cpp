@@ -180,7 +180,7 @@ public:
     [[nodiscard]] std::string name() const override { return "sway"; }
 
 protected:
-    bool grab(const Binding& binding) override {
+    bool grab(Binding& binding) override {
         try {
             if (usedInConfig(mCommands.ask(kGetConfig, "")["config"].asString(), binding.combo)) return false;
             if (bind(binding)) return true;
@@ -213,13 +213,17 @@ protected:
             const std::lock_guard lock(mMutex);
             if (message.type == kWorkspaceEvent && json["change"].asString() == "reload") {
                 for (auto& binding : mBindings) {
-                    binding.pressed = false;
+                    event(calls, binding, false);
                     if (!bind(binding)) LMLogger::warn("LMHotkey") << "cannot take " << binding.combo.toString() << " back after a reload of sway";
                 }
             } else if (message.type == kBindingEvent) {
                 const auto text = json["binding"]["command"].asString();
                 for (auto& binding : mBindings) {
-                    if (text == nop(binding, true)) event(calls, binding, true);
+                    if (text == nop(binding, true)) {
+                        // sway forgets the release if another key was pressed in between.
+                        if (binding.noRepeat) event(calls, binding, false);
+                        event(calls, binding, true);
+                    }
                     else if (text == nop(binding, false)) event(calls, binding, false);
                 }
             }
@@ -234,9 +238,11 @@ private:
     }
 
     // --to-code keeps the key working in every keyboard layout.
-    [[nodiscard]] bool bind(const Binding& binding) {
+    [[nodiscard]] bool bind(Binding& binding) {
         const auto combo = swayCombo(binding.combo);
-        return command("bindsym --to-code " + combo + " " + nop(binding, true)) &&
+        // Old versions of sway do not know --no-repeat.
+        binding.noRepeat = command("bindsym --to-code --no-repeat " + combo + " " + nop(binding, true));
+        return (binding.noRepeat || command("bindsym --to-code " + combo + " " + nop(binding, true))) &&
                command("bindsym --to-code --release " + combo + " " + nop(binding, false));
     }
 

@@ -84,7 +84,7 @@ public:
     [[nodiscard]] std::string name() const override { return "portal"; }
 
 protected:
-    bool grab(const Binding& binding) override {
+    bool grab(Binding& binding) override {
         if (trigger(binding.combo).empty()) return false;
         mChanged = true;
         wake();
@@ -101,10 +101,11 @@ protected:
             const int done = sd_bus_process(mBus.get(), nullptr);
             if (done < 0) return false;
             if (done == 0) break;
-            deliver(std::exchange(mCalls, {}));
+            deliver(takeCalls());
             if (mFinished.load()) return true;
         }
         update();
+        deliver(takeCalls());
         std::array<pollfd, 2> fds{{{sd_bus_get_fd(mBus.get()), 0, 0}, {mWake, POLLIN, 0}}};
         const int events = sd_bus_get_events(mBus.get());
         if (fds[0].fd < 0 || events < 0) return false;
@@ -115,6 +116,11 @@ protected:
     }
 
 private:
+    [[nodiscard]] Calls takeCalls() {
+        const std::lock_guard lock(mMutex);
+        return std::exchange(mCalls, {});
+    }
+
     [[nodiscard]] int timeout() const {
         std::uint64_t until = 0;
         if (sd_bus_get_timeout(mBus.get(), &until) < 0 || until == UINT64_MAX) return -1;
@@ -165,7 +171,7 @@ private:
         if (mSession.empty()) return;
         sd_bus_call_method_async(mBus.get(), nullptr, kService, mSession.c_str(), "org.freedesktop.portal.Session", "Close", nullptr, nullptr, "");
         mSession.clear();
-        for (auto& binding : mBindings) binding.pressed = false;
+        for (auto& binding : mBindings) event(mCalls, binding, false);
     }
 
     void bind() {
@@ -268,6 +274,7 @@ private:
             const char* path = sd_bus_message_get_path(message);
             if (!path || self.mSession.empty() || self.mSession != path) return;
             self.mSession.clear();
+            for (auto& binding : self.mBindings) self.event(self.mCalls, binding, false);
             LMLogger::warn("LMHotkey") << "the desktop took the hotkeys back";
         });
     }

@@ -35,11 +35,13 @@ protected:
         LMHotkeyCombo combo{};
         std::shared_ptr<Handler> handler{};
         bool pressed = false;
+        bool told = false;
+        bool noRepeat = false;
     };
     using Calls = std::vector<std::pair<std::shared_ptr<Handler>, bool>>;
 
     // grab, release and event collection are called with mMutex locked.
-    virtual bool grab(const Binding& binding) = 0;
+    virtual bool grab(Binding& binding) = 0;
     virtual void release(const Binding& binding) = 0;
     virtual void started() {}
     // Runs on the thread of the object: waits for events, wake() ends the wait. false: the connection is lost.

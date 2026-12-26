@@ -78,7 +78,7 @@ bool WaylandHotkeys::add(const LMHotkeyCombo& combo, Handler handler) {
         return true;
     }
     if (mFinished.load()) return false;
-    Binding binding{mNextId++, combo, std::move(shared), false};
+    Binding binding{mNextId++, combo, std::move(shared)};
     if (!grab(binding)) return false;
     mBindings.push_back(std::move(binding));
     return true;
@@ -105,14 +105,14 @@ void WaylandHotkeys::stop() {
         const std::lock_guard calling(mCalling);
         mRunning.store(false);
     }
-    const std::lock_guard lock(mMutex);
-    for (auto& binding : mBindings) binding.pressed = false;
 }
 
 void WaylandHotkeys::event(Calls& calls, Binding& binding, bool pressed) const {
-    if (!mRunning.load() || binding.pressed == pressed) return;
+    if (binding.pressed == pressed) return;
     binding.pressed = pressed;
-    calls.emplace_back(binding.handler, pressed);
+    const bool running = mRunning.load();
+    const bool known = std::exchange(binding.told, pressed && running);
+    if (running && (pressed || known)) calls.emplace_back(binding.handler, pressed);
 }
 
 void WaylandHotkeys::deliver(const Calls& calls) {

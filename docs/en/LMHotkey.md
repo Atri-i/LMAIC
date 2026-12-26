@@ -89,6 +89,7 @@ Keys have X11 names on both systems: `a`, `7`, `F9`, `space`, `Return`, `Escape`
 - The handler gets `true` once for a press and `false` once for the release. Auto-repeat of a held key gives no extra calls.
 - The release is about the main key. Releasing a modifier first does not end the press.
 - `add()` takes the combination at once and keeps it until `remove()` or the destructor. `stop()` does not give it back: other programs still do not see it.
+- On X11 `add()` finds the place of the key in the keyboard layout of that moment. If the program `setxkbmap` changes the layout later, remove the combination and add it again.
 - If you `remove()` a combination or call `stop()` while it is held, the release may not arrive.
 
 ## Threads
@@ -112,7 +113,7 @@ On Wayland a program cannot take keys by itself, the desktop must help. `LMHotke
 | `backend()` | Where | How it behaves |
 |---|---|---|
 | `x11` | X11 | As described on this page |
-| `sway` | sway | Works in every window and keyboard layout, also after a reload of the config. `add()` gives `false` if the main config file uses the combination; included files and other programs are not seen. After a crash of your program the combination stays taken until sway reloads its config |
+| `sway` | sway | Works in every window and keyboard layout, also after a reload of the config. `add()` gives `false` if the main config file uses the combination; included files and other programs are not seen. After a crash of your program the combination stays taken until sway reloads its config. Two limits of sway: releasing a modifier first ends the press, and if another key is pressed while you hold the combination, sway does not report the release, so the handler gets `false` only right before the next press |
 | `portal` | KDE Plasma, GNOME 48 or newer and other desktops with the GlobalShortcuts portal | The desktop asks the user after `start()` and after every change, and the user may choose other keys. `add()` therefore gives `true` before the answer; a refusal goes to the log. Add everything before `start()`. `mod3` and `mod5` are not possible |
 | `xwayland` | Wayland desktops with neither | Only while a window of an X11 program is active. A warning goes to the log |
 | `windows` | Windows | As described on this page |

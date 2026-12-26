@@ -530,8 +530,15 @@ void LMHotkey::remove(std::string_view combo) {
         if (existing == state.mBindings.end()) {
             return;
         }
-        state.ungrab(*existing);
+        const auto binding = *existing;
         state.mBindings.erase(existing);
+        // "1" and "exclam" are one key: the X server keeps one grab for both.
+        const bool shared = std::any_of(state.mBindings.begin(), state.mBindings.end(), [&](const State::Binding& other) {
+            return other.keycode == binding.keycode && other.combo.modifiers == binding.combo.modifiers;
+        });
+        if (!shared) {
+            state.ungrab(binding);
+        }
     }
     state.wake();
 }

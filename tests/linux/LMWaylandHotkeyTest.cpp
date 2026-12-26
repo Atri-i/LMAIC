@@ -1,6 +1,7 @@
 // LMAIC framework
 #include <LMAIC/LMHotkey.h>
 #include <LMAIC/LMJson.h>
+#include <LMAIC/LMString.h>
 
 #include <poll.h>
 #include <stdlib.h>
@@ -110,6 +111,7 @@ public:
             for (const int client : mSubscribed) send(client, 0x80000005u, event.dump());
         }
     }
+    std::atomic_bool old{false};
     void reload() {
         const std::lock_guard lock(mMutex);
         mBindings.clear();
@@ -144,7 +146,10 @@ private:
                                "mode \"resize\" {\n bindsym $mod+r mode default\n}\nbindsym {\n $mod+e exec e\n}\n";
             send(client, type, config.dump());
         } else {
-            if (text.starts_with("bindsym ")) mBindings.insert(text.substr(8));
+            // Old versions of sway do not know --no-repeat.
+            const auto noRepeat = text.find("--no-repeat ");
+            if (noRepeat != std::string::npos && old) return send(client, type, R"([{"success":false}])");
+            if (text.starts_with("bindsym ")) mBindings.insert(LMString::replaceAll(text.substr(8), "--no-repeat ", ""));
             if (text.starts_with("unbindsym ")) std::erase_if(mBindings, [&](const auto& binding) { return binding.starts_with(text.substr(10) + " "); });
             send(client, type, text.find("F23") == std::string::npos ? R"([{"success":true}])" : R"([{"success":false}])");
         }
@@ -208,11 +213,22 @@ void swayHotkeys() {
         std::this_thread::sleep_for(50ms);
         hotkey.start();
         expect(hotkey.running() && record.is(""), "no calls before start");
+        sway.press("Mod4+z", false);
+        expect(record.is(""), "no release without its press");
+        for (int round = 0; round < 2; ++round) sway.press("Mod4+z", true);
+        sway.press("Mod4+z", false);
+        expect(record.is("z+ z- z+ z- "), "a release that sway forgot comes before the next press");
+        sway.old = true;
+        hotkey.remove("super+z");
+        expect(hotkey.add("super+z", record.handler("z")), "sway without --no-repeat");
         for (int repeat = 0; repeat < 5; ++repeat) sway.press("Mod4+z", true);
         sway.press("Mod4+z", false);
         expect(record.is("z+ z- "), "a held key is one press");
+        sway.press("Mod4+z", true);
+        expect(record.is("z+ "), "held before a reload");
         sway.reload();
         expect(wait([&] { return sway.bindings() == 2; }), "combinations come back after a reload");
+        expect(record.is("z- "), "a reload ends the press");
         expect(hotkey.add("super+z", [&](bool pressed) {
             if (!pressed) return;
             hotkey.stop();
@@ -221,8 +237,10 @@ void swayHotkeys() {
             throw std::runtime_error("handler failed");
         }), "replace the handler");
         for (int round = 0; round < 3; ++round) {
-            sway.press("Mod4+z", true);
-            expect(record.is("restart "), "restart in a handler");
+            for (int repeat = 0; repeat < 5; ++repeat) sway.press("Mod4+z", true);
+            sway.press("Mod4+z", false);
+            std::this_thread::sleep_for(20ms);
+            expect(record.is("restart "), "restart in a handler, once for a held key");
         }
         hotkey.stop();
         expect(!hotkey.running(), "stopped");
@@ -409,7 +427,11 @@ void portalHotkeys() {
         portal.press("ctrl + alt + space", false);
         expect(record.is("restart "), "restart in a handler");
     }
+    expect(hotkey.add("ctrl+alt+space", record.handler("s")), "plain handler again");
+    portal.press("ctrl + alt + space", true);
+    expect(record.is("s+ "), "held");
     hotkey.stop();
+    portal.press("ctrl + alt + space", false);
     portal.press("ctrl + alt + space", true);
     std::this_thread::sleep_for(50ms);
     expect(record.is(""), "no calls after stop");

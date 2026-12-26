@@ -242,6 +242,11 @@ void conflictIsReported() {
     expect(!second.add("ctrl+alt+shift+F12", [](bool) {}), "second instance gets BadAccess as false");
     first.remove("ctrl+alt+shift+F12");
     expect(second.add("ctrl+alt+shift+F12", [](bool) {}), "free again after remove");
+    expect(first.add("ctrl+alt+shift+1", [](bool) {}) && first.add("ctrl+alt+shift+exclam", [](bool) {}), "two names of one key");
+    first.remove("ctrl+alt+shift+exclam");
+    expect(!second.add("ctrl+alt+shift+1", [](bool) {}), "the other name keeps the key");
+    first.remove("ctrl+alt+shift+1");
+    expect(second.add("ctrl+alt+shift+1", [](bool) {}), "free after both names are removed");
 }
 
 #ifdef LMAIC_HOTKEY_TEST_HAS_XTEST
