@@ -25,6 +25,9 @@ void writeLe(std::string& out, uint32_t value, size_t width) {
 }
 
 int16_t clampToS16(double value) noexcept {
+    if (std::isnan(value)) {
+        return 0;
+    }
     const double scaled = std::round(std::clamp(value, -1.0, 1.0) * 32767.0);
     return static_cast<int16_t>(scaled);
 }

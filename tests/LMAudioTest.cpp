@@ -165,6 +165,8 @@ void toneShape() {
     expect(loud.samples.size() == 320, "tone at 16 kHz length");
     expect(std::ranges::all_of(loud.samples, [](int16_t s) { return s >= -32767; }), "tone volume clamped");
     expect(LMAudioClip::tone(440.0, milliseconds(0)).empty(), "zero-length tone is empty");
+    const auto strange = LMAudioClip::tone(std::nan(""), milliseconds(5));
+    expect(std::ranges::all_of(strange.samples, [](int16_t sample) { return sample == 0; }), "tone of no frequency is silence");
 }
 
 void rmsValues() {
