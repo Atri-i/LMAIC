@@ -56,7 +56,7 @@ int main() {
 
 ## LMEventLoop
 
-A loop belongs to the thread that created it. While it exists, `LMEventLoop::current()` returns it on that thread. If you create several loops on one thread, the last one is current.
+A loop belongs to the thread that created it. While it exists, `LMEventLoop::current()` returns it on that thread. If you create several loops on one thread, the last one is current; when it is destroyed, the newest of the others takes its place.
 
 ```cpp
 loop.post([] { std::cout << "soon\n"; });

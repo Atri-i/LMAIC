@@ -30,6 +30,7 @@ struct LMWatch::State {
 
 namespace {
 thread_local LMEventLoop* tCurrent = nullptr;
+thread_local LMEventLoop* tNewest = nullptr;
 constexpr auto LOG_TAG = "LMEventLoop";
 }
 
@@ -71,7 +72,8 @@ void LMWatch::cancel() noexcept {
 bool LMWatch::active() const noexcept { return mState && !mState->cancelled; }
 
 LMEventLoop::LMEventLoop() : mOwner(std::this_thread::get_id()), mWaiter(std::make_unique<lmaic::platform::Waiter>()) {
-    mPrevious = tCurrent;
+    mPrevious = tNewest;
+    tNewest = this;
     tCurrent = this;
     mHandle->mLoop = this;
 }
@@ -81,7 +83,12 @@ LMEventLoop::~LMEventLoop() {
         std::lock_guard lock(mHandle->mMutex);
         mHandle->mLoop = nullptr;
     }
-    if (tCurrent == this) tCurrent = mPrevious;
+    for (auto** link = &tNewest; *link; link = &(*link)->mPrevious) {
+        if (*link != this) continue;
+        *link = mPrevious;
+        break;
+    }
+    if (tCurrent == this) tCurrent = tNewest;
     takeTasks();
     while (mBatch) delete std::exchange(mBatch, mBatch->next);
 }

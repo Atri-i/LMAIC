@@ -433,6 +433,18 @@ void stopFromHook() {
     rescue.join();
 }
 
+void loopsEndInAnyOrder() {
+    auto first = std::make_unique<LMEventLoop>();
+    auto second = std::make_unique<LMEventLoop>();
+    auto third = std::make_unique<LMEventLoop>();
+    second.reset();
+    expect(LMEventLoop::current() == third.get(), "an older loop ends");
+    third.reset();
+    expect(LMEventLoop::current() == first.get(), "a destroyed loop is not current again");
+    first.reset();
+    expect(LMEventLoop::current() == nullptr, "no loop is left");
+}
+
 void hugeDelayNeverFires() {
     LMEventLoop loop;
     bool fired = false;
@@ -470,6 +482,7 @@ int main() {
     nestedLoopInsideWatch();
     stopFromHook();
     hugeDelayNeverFires();
+    loopsEndInAnyOrder();
     if (gFailures == 0) std::cout << "LMEventLoop: all tests passed\n";
     return gFailures == 0 ? 0 : 1;
 }
