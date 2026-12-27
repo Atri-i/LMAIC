@@ -236,21 +236,23 @@ void detachedNoZombie() {
     const auto marker = std::filesystem::temp_directory_path() / ("lmaic-detached-" + std::to_string(getpid()));
     std::filesystem::remove(marker);
     const auto start = Clock::now();
-    const bool started = LMProcess::spawnDetached({"sh", "-c", "sleep 0.1; ps -o sid= -p $$ > \"$0\"", marker.string()});
+    const bool started = LMProcess::spawnDetached({"sh", "-c", "sleep 0.5; ps -o sid= -p $$ > \"$0.part\"; mv \"$0.part\" \"$0\"", marker.string()});
     const auto took = Clock::now() - start;
     expect(started, "spawnDetached returns true");
-    expect(took < std::chrono::milliseconds(50), "spawnDetached returns quickly");
+    expect(took < std::chrono::milliseconds(400), "spawnDetached returns quickly");
     expect(!LMProcess::spawnDetached({"lmaic-no-such-program-xyz"}), "spawnDetached missing program false");
 
-    for (int i = 0; i < 100 && !std::filesystem::exists(marker); ++i) {
+    for (int i = 0; i < 500 && !std::filesystem::exists(marker); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     expect(std::filesystem::exists(marker), "detached child ran");
     std::string sid;
     std::ifstream(marker) >> sid;
     expect(!sid.empty() && sid != std::to_string(getsid(0)), "detached child in its own session");
     std::filesystem::remove(marker);
+    for (int i = 0; i < 500 && countZombieChildren() != 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
     expect(countZombieChildren() == 0, "no zombie left after detached child");
 }
 
