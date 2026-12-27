@@ -95,6 +95,12 @@ LMEventLoop::~LMEventLoop() {
 
 LMEventLoop* LMEventLoop::current() noexcept { return tCurrent; }
 
+void LMEventLoop::leave(LMEventLoop* previous) noexcept {
+    const auto* loop = tNewest;
+    while (loop && loop != previous) loop = loop->mPrevious;
+    tCurrent = loop ? previous : tNewest;
+}
+
 bool LMLoopHandle::post(std::function<void()> task) {
     std::lock_guard lock(mMutex);
     if (!mLoop) return false;
@@ -123,10 +129,25 @@ void LMEventLoop::schedule(std::shared_ptr<LMTimer::State> state, Clock::duratio
     const auto now = Clock::now();
     const auto due = delay < Clock::time_point::max() - now ? now + delay : Clock::time_point::max();
     if (isLoopThread()) {
-        mTimers.push({ due, mTimerSequence++, std::move(state) });
+        addTimer({ due, 0, std::move(state) });
         return;
     }
-    post([this, state = std::move(state), due]() mutable { mTimers.push({ due, mTimerSequence++, std::move(state) }); });
+    post([this, state = std::move(state), due]() mutable { addTimer({ due, 0, std::move(state) }); });
+}
+
+void LMEventLoop::addTimer(TimerEntry entry) {
+    entry.sequence = mTimerSequence++;
+    mTimers.push(std::move(entry));
+    if (mTimers.size() < mPruneTimersAt) return;
+    std::vector<TimerEntry> kept;
+    std::vector<TimerEntry> cancelled;
+    kept.reserve(mTimers.size());
+    cancelled.reserve(mTimers.size());
+    for (; !mTimers.empty(); mTimers.pop()) {
+        (mTimers.top().state->cancelled ? cancelled : kept).push_back(mTimers.top());
+    }
+    mTimers = decltype(mTimers)(std::greater<>(), std::move(kept));
+    mPruneTimersAt = std::max<std::size_t>(64, mTimers.size() * 2);
 }
 
 void LMEventLoop::postAfter(Clock::duration delay, Task task) {
@@ -296,7 +317,7 @@ bool LMEventLoop::iterate(Wait mode) {
     const std::span entries(watches.empty() ? &wake : fds.data(), watches.size() + 1);
     const int ready = mWaiter->wait(entries, pollTimeoutMs(mode));
     if (ready < 0) {
-        tCurrent = previous;
+        leave(previous);
         throw LMException("LMEventLoop: poll failed");
     }
 
@@ -312,7 +333,7 @@ bool LMEventLoop::iterate(Wait mode) {
         auto& w = *watches[i];
         invoke([&w, revents] { w.callback(revents); });
     }
-    tCurrent = previous;
+    leave(previous);
     return hadTasks || ready > 0;
 }
 

@@ -100,7 +100,7 @@ loop.run();
 - `every()` does not catch up. If the loop was busy and several ticks were missed, you get one call.
 - You may run the loop from inside a task, a timer or a watch, for example with `LMRunUntilReady()`. Such a nested wait first runs the tasks that were already queued, in their order, and then new ones, timers and watches. The outer task goes on only when everything started inside it has returned, so prefer `co_await` where you can. Every such wait stays on the stack until it returns: thousands of queued tasks that all wait like this can exhaust it.
 - A repeating timer is never entered again while its own callback is still running, not even from a nested wait. A watch and a hook can be: read the data before you start a nested wait.
-- A cancelled timer never fires, but the objects captured by its task are released only when its time comes.
+- A cancelled timer never fires, but the objects captured by its task are released later: when the loop gets many new timers, at the latest when the time of the cancelled one comes.
 - `watch()` reports a state, not a change: the callback is called again and again until you read the data. Cancel the watch before you close the descriptor.
 - Tasks that are still in the queue when the loop is destroyed are dropped.
 

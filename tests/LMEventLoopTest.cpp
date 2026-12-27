@@ -443,6 +443,28 @@ void loopsEndInAnyOrder() {
     expect(LMEventLoop::current() == first.get(), "a destroyed loop is not current again");
     first.reset();
     expect(LMEventLoop::current() == nullptr, "no loop is left");
+
+    LMEventLoop outer;
+    auto inner = std::make_unique<LMEventLoop>();
+    outer.post([&] { inner.reset(); });
+    outer.iteration();
+    expect(LMEventLoop::current() == &outer, "a loop that ended inside a task is not current again");
+}
+
+void cancelledTimersAreFreed() {
+    LMEventLoop loop;
+    const auto token = std::make_shared<int>(0);
+    std::string order;
+    auto late = loop.after(20ms, [&] { order += 'b'; });
+    auto early = loop.after(10ms, [&] { order += 'a'; });
+    long most = 0;
+    for (int i = 0; i < 10000; ++i) {
+        auto timeout = loop.after(1h, [token] {});
+        most = std::max(most, token.use_count());
+    }
+    expect(most < 200, "cancelled timers do not pile up: " + std::to_string(most));
+    loop.runUntil([&] { return order.size() == 2; });
+    expect(order == "ab", "other timers stay in order");
 }
 
 void hugeDelayNeverFires() {
@@ -483,6 +505,7 @@ int main() {
     stopFromHook();
     hugeDelayNeverFires();
     loopsEndInAnyOrder();
+    cancelledTimersAreFreed();
     if (gFailures == 0) std::cout << "LMEventLoop: all tests passed\n";
     return gFailures == 0 ? 0 : 1;
 }

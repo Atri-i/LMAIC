@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -133,6 +134,8 @@ private:
     void runTasks();
     void runTimers();
     void schedule(std::shared_ptr<LMTimer::State> state, Clock::duration delay);
+    void addTimer(TimerEntry entry);
+    void leave(LMEventLoop* previous) noexcept;
     void addWatch(std::shared_ptr<LMWatch::State> state);
     void invoke(const Task& task) noexcept;
     enum class Wait { Forever, Bounded, None };
@@ -150,6 +153,7 @@ private:
     std::chrono::milliseconds mMaxWait { -1 };
     std::priority_queue<TimerEntry, std::vector<TimerEntry>, std::greater<>> mTimers;
     std::uint64_t mTimerSequence = 0;
+    std::size_t mPruneTimersAt = 64;
     std::vector<std::shared_ptr<LMWatch::State>> mWatches;
     std::vector<std::shared_ptr<LMWatch::State>> mHooks;
     std::atomic<std::uint64_t> mIterations = 0;
