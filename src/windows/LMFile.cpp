@@ -102,7 +102,8 @@ void replaceAtomically(const std::filesystem::path& link, std::string_view bytes
         file = Handle(::CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (file) break;
         const DWORD code = ::GetLastError();
-        if (code != ERROR_FILE_EXISTS || attempt == 16) throw NoTemporaryFile(describe("cannot create temporary file for", path, code));
+        if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL) fail("cannot create temporary file for", path, code);
+        if (code != ERROR_FILE_EXISTS || attempt == 16) throw NotReplaceable(describe("cannot create temporary file for", path, code));
     }
     if (!writeAll(file.get(), bytes) || !::FlushFileBuffers(file.get())) {
         const DWORD code = ::GetLastError();

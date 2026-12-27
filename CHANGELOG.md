@@ -17,7 +17,7 @@ The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be insta
 **New**
 - `LMHttp`: `maxBodyBytes` limits the size of the answer. By default there is no limit, as before.
 - `LMImage::savePng` and `saveJpeg` keep the old picture if saving fails: they write a temporary file and then put it in place.
-  A file without write permission is not replaced, the result is `false`. If the temporary file cannot be created but the file may be written to, the picture is written straight into it, as before.
+  A file without write permission is not replaced, the result is `false`. If the file cannot be replaced (a read-only folder, a file mounted into a container) but may be written to, the picture is written straight into it, as before. On a full disk the old picture stays.
   `/dev/stdout` redirected to a regular file is replaced, not written to directly.
 - `cmake --install` and `find_package(LMAIC)`, with the modules as components. The new option `LMAIC_INSTALL` is off in a subproject.
 - CI also runs the tests with ASan, UBSan and TSan.

@@ -10,7 +10,7 @@ namespace lmaic::file {
 
 enum class Mode { Keep, Private };
 
-class NoTemporaryFile final : public LMFileError {
+class NotReplaceable final : public LMFileError {
 public:
     using LMFileError::LMFileError;
 };

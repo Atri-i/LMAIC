@@ -41,7 +41,8 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
     try {
         std::error_code error;
         const auto status = std::filesystem::status(path, error);
-        if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
+        const bool regular = std::filesystem::is_regular_file(status);
+        if (std::filesystem::exists(status) && (!regular || !std::filesystem::exists(lmaic::file::linkTarget(path), error))) {
             LMFile::write(path, bytes);
             return true;
         }
@@ -50,7 +51,7 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
         }
         try {
             LMFile::writeAtomic(path, bytes);
-        } catch (const lmaic::file::NoTemporaryFile&) {
+        } catch (const lmaic::file::NotReplaceable&) {
             LMFile::write(path, bytes);
         }
         return true;

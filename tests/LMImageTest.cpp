@@ -4,9 +4,13 @@
 
 #ifdef __linux__
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <cerrno>
+#include <cstdio>
 #endif
 
 #include <algorithm>
@@ -20,6 +24,33 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+
+#ifdef __linux__
+namespace {
+
+int refuseTemporary = 0;
+int refuseRename = 0;
+
+}
+
+extern "C" int mkostemp(char* name, int flags) {
+    if (refuseTemporary != 0) {
+        errno = refuseTemporary;
+        return -1;
+    }
+    const int fd = ::mkstemp(name);
+    if (fd >= 0 && (flags & O_CLOEXEC) != 0) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+extern "C" int rename(const char* from, const char* to) noexcept {
+    if (refuseRename != 0) {
+        errno = refuseRename;
+        return -1;
+    }
+    return ::renameat(AT_FDCWD, from, AT_FDCWD, to);
+}
+#endif
 
 namespace {
 
@@ -431,6 +462,49 @@ void redirectedOutputIsReplaced() {
     std::filesystem::remove_all(directory);
 }
 
+void deletedFileIsWrittenDirectly() {
+    const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-deleted";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "out.png";
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    std::filesystem::remove(path);
+    const auto open = "/dev/fd/" + std::to_string(fd);
+    expect(fd >= 0 && gradient().savePng(open) && LMFile::read(open) == gradient().encodePng(), "an open file without a name gets the picture");
+    expect(filesIn(directory) == 0, "a file without a name does not come back under another one");
+    ::close(fd);
+    std::filesystem::remove_all(directory);
+}
+
+void refusedReplacement() {
+    const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-refused";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "a.png";
+    expect(LMImage(3, 3).savePng(path), "a picture to keep");
+    const auto old = LMFile::read(path);
+    for (const int code : {ENOSPC, EDQUOT}) {
+        refuseTemporary = code;
+        expect(!gradient().savePng(path) && !gradient().saveJpeg(path) && LMFile::read(path) == old, "no room for a temporary file keeps the old picture");
+    }
+    refuseTemporary = 0;
+    refuseRename = ENOSPC;
+    expect(!gradient().savePng(path) && LMFile::read(path) == old && filesIn(directory) == 1, "no room for the new name keeps the old picture");
+    for (const int code : {EBUSY, EPERM, EACCES}) {
+        refuseRename = code;
+        expect(LMImage(3, 3).savePng(path) && gradient().savePng(path) && LMFile::read(path) == gradient().encodePng(), "a file that cannot be replaced is written directly");
+        bool thrown = false;
+        try {
+            LMFile::writeAtomic(path, old);
+        } catch (const LMFileError&) {
+            thrown = true;
+        }
+        expect(thrown && LMFile::read(path) == gradient().encodePng() && filesIn(directory) == 1, "writeAtomic itself never writes directly");
+    }
+    refuseRename = 0;
+    std::filesystem::remove_all(directory);
+}
+
 void fullDiskIsNoticed() {
     expect(!LMImage(2, 2).savePng("/dev/full") && !LMImage(2, 2).saveJpeg("/dev/full"), "full disk is not a success");
     expect(std::filesystem::is_character_file("/dev/full"), "a device is never replaced");
@@ -459,6 +533,8 @@ int main() {
 #ifdef __linux__
     longNamesAreSaved();
     redirectedOutputIsReplaced();
+    deletedFileIsWrittenDirectly();
+    refusedReplacement();
     fullDiskIsNoticed();
 #endif
     jpegSizeLimit();

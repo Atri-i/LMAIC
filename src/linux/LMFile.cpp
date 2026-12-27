@@ -103,8 +103,13 @@ bool mayWrite(const std::filesystem::path& path) {
 void replaceAtomically(const std::filesystem::path& link, std::string_view bytes, Mode mode) {
     const auto path = linkTarget(link);
     std::string temporary = path.string() + ".tmp.XXXXXX";
-    const int fd = ::mkstemp(temporary.data());
-    if (fd < 0) throw NoTemporaryFile(describe("cannot create temporary file for", path));
+    const int fd = ::mkostemp(temporary.data(), O_CLOEXEC);
+    if (fd < 0) {
+        const bool full = errno == ENOSPC || errno == EDQUOT;
+        const auto message = describe("cannot create temporary file for", path);
+        if (full) throw LMFileError(message);
+        throw NotReplaceable(message);
+    }
     try {
         if (mode == Mode::Keep && ::fchmod(fd, modeFor(path)) != 0) throw std::system_error(errno, std::generic_category());
         writeAll(fd, bytes);
@@ -124,7 +129,9 @@ void replaceAtomically(const std::filesystem::path& link, std::string_view bytes
     std::filesystem::rename(temporary, path, error);
     if (error) {
         ::unlink(temporary.c_str());
-        throw LMFileError("LMFile: cannot rename into " + path.string() + ": " + error.message());
+        const auto message = "LMFile: cannot rename into " + path.string() + ": " + error.message();
+        if (error.value() == EBUSY || error.value() == EPERM || error.value() == EACCES) throw NotReplaceable(message);
+        throw LMFileError(message);
     }
 }
 
