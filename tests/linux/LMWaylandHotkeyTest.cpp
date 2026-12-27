@@ -111,10 +111,21 @@ public:
         }
     }
     std::atomic_bool old{false};
-    void reload() {
+    std::atomic_bool late{false};
+    void reload(const std::string& added = {}) {
         const std::lock_guard lock(mMutex);
         mBindings.clear();
+        if (!added.empty()) mBindings.insert("--to-code " + added);
+        mAdded = added.empty() ? "" : "bindsym --to-code " + added + "\n";
         for (const int client : mSubscribed) send(client, 0x80000000u, R"({"change":"reload"})");
+    }
+    void workspaceEvent(const std::string& payload) {
+        const std::lock_guard lock(mMutex);
+        for (const int client : mSubscribed) send(client, 0x80000000u, payload);
+    }
+    bool has(const std::string& binding) {
+        const std::lock_guard lock(mMutex);
+        return mBindings.contains(binding);
     }
     std::size_t bindings() {
         const std::lock_guard lock(mMutex);
@@ -142,8 +153,10 @@ private:
         } else if (type == 9) {
             LMJson config;
             config["config"] = "set $mod Mod4\n# bindsym $mod+c exit\nbindsym --locked $mod+Shift+q kill\n"
-                               "mode \"resize\" {\n bindsym $mod+r mode default\n}\nbindsym {\n $mod+e exec e\n}\n";
-            send(client, type, config.dump());
+                               "mode \"resize\" {\n bindsym $mod+r mode default\n}\nbindsym {\n $mod+e exec e\n}\n"
+                               "# Latin-1\nset $hyper $mod+Control\nbindsym $hyper+h exec h\n" + mAdded;
+            if (late.exchange(false)) std::this_thread::sleep_for(5500ms);
+            send(client, type, LMString::replaceAll(config.dump(), "Latin-1", "\xE9t\xE9"));
         } else {
             const auto noRepeat = text.find("--no-repeat ");
             if (noRepeat != std::string::npos && old) return send(client, type, R"([{"success":false}])");
@@ -189,6 +202,7 @@ private:
     std::set<int> mClients{};
     std::set<int> mSubscribed{};
     std::set<std::string> mBindings{};
+    std::string mAdded{};
     std::atomic_bool mEnd{false};
     std::thread mThread{};
 };
@@ -204,11 +218,17 @@ void swayHotkeys() {
         expect(!hotkey.add("super+shift+q", record.handler("q")) && !hotkey.add("super+e", record.handler("e")), "combination from the config of sway is taken");
         expect(hotkey.add("super+c", record.handler("c")) && hotkey.add("super+r", record.handler("r")), "comments and modes do not count");
         expect(!hotkey.add("F23", record.handler("F23")), "refusal of sway");
-        hotkey.remove("super+c");
+        expect(!hotkey.add("super+ctrl+h", record.handler("h")), "variable made of another variable");
+        {
+            LMHotkey other;
+            expect(!other.add("super+c", record.handler("other")) && other.add("super+o", record.handler("o")), "two objects do not share a combination");
+            hotkey.remove("super+c");
+            expect(other.add("super+c", record.handler("other")), "free after the first object gave it back");
+        }
         hotkey.remove("super+r");
         expect(sway.bindings() == 2, "one press and one release binding are left");
         sway.press("Mod4+z", true);
-        std::this_thread::sleep_for(50ms);
+        std::this_thread::sleep_for(300ms);
         hotkey.start();
         expect(hotkey.running() && record.is(""), "no calls before start");
         sway.press("Mod4+z", false);
@@ -240,13 +260,26 @@ void swayHotkeys() {
             std::this_thread::sleep_for(20ms);
             expect(record.is("restart "), "restart in a handler, once for a held key");
         }
+        expect(hotkey.add("super+z", record.handler("z")), "plain handler again");
+        sway.workspaceEvent("{\"change\":\"title\",\"current\":{\"name\":\"\xE9t\xE9\"}}");
+        sway.workspaceEvent("{oops");
+        sway.press("Mod4+z", true);
+        sway.press("Mod4+z", false);
+        expect(record.is("z+ z- "), "a window title that is not UTF-8 does no harm");
+        sway.late = true;
+        expect(!hotkey.add("super+n", record.handler("n")), "sway answers too late");
+        expect(!hotkey.add("F23", record.handler("F23")), "refusal after a late answer");
+        expect(!hotkey.add("super+shift+q", record.handler("q")), "a late answer is not taken for the next one");
+        expect(hotkey.add("super+n", record.handler("n")), "sway answers in time again");
+        sway.reload("Mod4+n exec n");
+        expect(wait([&] { return sway.bindings() == 3; }), "a reload with a new combination of the user");
         hotkey.stop();
         expect(!hotkey.running(), "stopped");
         sway.press("Mod4+z", true);
         std::this_thread::sleep_for(50ms);
         expect(record.is(""), "no calls after stop");
     }
-    expect(sway.bindings() == 0, "the destructor gives combinations back");
+    expect(sway.bindings() == 1 && sway.has("--to-code Mod4+n exec n"), "the destructor gives combinations back, but not those of the user");
     LMHotkey lost;
     lost.start();
     sway.disconnect();
@@ -314,7 +347,17 @@ public:
         const std::lock_guard lock(mMutex);
         return mId;
     }
+    void restart() {
+        const std::lock_guard lock(mMutex);
+        mBound.clear();
+        mId.clear();
+        mSession.clear();
+        sd_bus_release_name(mBus, "org.freedesktop.portal.Desktop");
+        sd_bus_request_name(mBus, "org.freedesktop.portal.Desktop", 0);
+    }
     std::atomic_uint answer{0};
+    std::atomic_bool replyLast{false};
+    std::atomic_bool closeInstead{false};
 
 private:
     static std::string request(sd_bus_message* message, const std::string& token) {
@@ -342,9 +385,18 @@ private:
         auto& self = *static_cast<FakePortal*>(userdata);
         const auto path = request(message, option(message, "handle_token"));
         self.mSession = "/org/freedesktop/portal/desktop/session/test/" + std::to_string(++self.mSessions);
-        sd_bus_reply_method_return(message, "o", path.c_str());
-        return sd_bus_emit_signal(self.mBus, path.c_str(), "org.freedesktop.portal.Request", "Response", "ua{sv}", self.answer.load(), 2, "other", "u", 7,
-                                  "session_handle", "s", self.mSession.c_str());
+        const auto respond = [&] {
+            return sd_bus_emit_signal(self.mBus, path.c_str(), "org.freedesktop.portal.Request", "Response", "ua{sv}", self.answer.load(), 2, "other", "u",
+                                      7, "session_handle", "s", self.mSession.c_str());
+        };
+        if (!self.replyLast) {
+            sd_bus_reply_method_return(message, "o", path.c_str());
+            return respond();
+        }
+        respond();
+        sd_bus_flush(self.mBus);
+        std::this_thread::sleep_for(50ms);
+        return sd_bus_reply_method_return(message, "o", path.c_str());
     }
 
     static int bind(sd_bus_message* message, void* userdata, sd_bus_error*) {
@@ -363,8 +415,13 @@ private:
         sd_bus_message_exit_container(message);
         sd_bus_message_read(message, "s", &parent);
         const auto path = request(message, option(message, "handle_token"));
-        sd_bus_reply_method_return(message, "o", path.c_str());
+        if (!self.replyLast) sd_bus_reply_method_return(message, "o", path.c_str());
+        if (self.closeInstead.exchange(false)) {
+            self.mBound = "closed";
+            return sd_bus_emit_signal(self.mBus, session, "org.freedesktop.portal.Session", "Closed", "a{sv}", 0);
+        }
         sd_bus_emit_signal(self.mBus, path.c_str(), "org.freedesktop.portal.Request", "Response", "ua{sv}", 0, 0);
+        if (self.replyLast) sd_bus_reply_method_return(message, "o", path.c_str());
         self.mBound = self.mSession == session ? bound : "wrong session";
         return 1;
     }
@@ -414,7 +471,7 @@ void portalHotkeys() {
     hotkey.remove("super+z");
     expect(wait([&] { return portal.bound() == "ctrl + alt + space=CTRL+ALT+space;"; }), "removed combination: " + portal.bound());
     expect(hotkey.add("ctrl+alt+space", [&](bool pressed) {
-        if (!pressed) return;
+        if (!pressed) return record.add("up");
         hotkey.stop();
         hotkey.start();
         record.add("restart");
@@ -422,7 +479,7 @@ void portalHotkeys() {
     for (int round = 0; round < 3; ++round) {
         portal.press("ctrl + alt + space", true);
         portal.press("ctrl + alt + space", false);
-        expect(record.is("restart "), "restart in a handler");
+        expect(record.is("restart up "), "restart in a handler");
     }
     expect(hotkey.add("ctrl+alt+space", record.handler("s")), "plain handler again");
     portal.press("ctrl + alt + space", true);
@@ -440,6 +497,26 @@ void portalHotkeys() {
     portal.answer = 0;
     expect(hotkey.add("F10", record.handler("10")), "ask again after a refusal");
     expect(wait([&] { return portal.bound().ends_with("F9=F9;F10=F10;"); }), "a refusal is not final: " + portal.bound());
+    portal.replyLast = true;
+    hotkey.remove("F9");
+    expect(wait([&] { return portal.bound().ends_with("space;F10=F10;"); }), "answer before the reply: " + portal.bound());
+    hotkey.remove("F10");
+    expect(wait([&] { return portal.bound().ends_with("space;"); }), "change after an answer before the reply: " + portal.bound());
+    portal.replyLast = false;
+    portal.closeInstead = true;
+    expect(hotkey.add("F9", record.handler("9")), "session closed during the question");
+    expect(wait([&] { return portal.bound() == "closed"; }), "session is closed");
+    expect(wait([&] {
+        hotkey.stop();
+        hotkey.start();
+        return portal.bound().ends_with("space;F9=F9;");
+    }), "start asks again: " + portal.bound());
+    portal.restart();
+    expect(wait([&] { return portal.bound().ends_with("space;F9=F9;") && portal.id() == "org.example.Test"; }), "ask again after a restart of the portal");
+    portal.press("F9", true);
+    expect(record.is("9+ "), "works after a restart of the portal");
+    portal.restart();
+    expect(record.is("9- "), "a restart of the portal ends the press");
 }
 
 #endif

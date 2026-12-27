@@ -108,13 +108,13 @@ An exception that leaves a handler is written to the [log](LMLogger.md) as an er
 
 ## Wayland
 
-On Wayland a program cannot take keys by itself, the desktop must help. `LMHotkey` chooses the way when it is created, `backend()` tells which one:
+On Wayland a program cannot take keys by itself, the desktop must help. `LMHotkey` chooses the way when it is created, `backend()` tells which one. If `WAYLAND_DISPLAY` is left over from an ended session and `DISPLAY` is set, X11 is used.
 
 | `backend()` | Where | How it behaves |
 |---|---|---|
 | `x11` | X11 | As described on this page |
-| `sway` | sway | Works in every window and keyboard layout, also after a reload of the config. `add()` gives `false` if the main config file uses the combination; included files and other programs are not seen. After a crash of your program the combination stays taken until sway reloads its config. Two limits of sway: releasing a modifier first ends the press, and if another key is pressed while you hold the combination, sway does not report the release, so the handler gets `false` only right before the next press |
-| `portal` | KDE Plasma, GNOME 48 or newer and other desktops with the GlobalShortcuts portal | The desktop asks the user after `start()` and after every change, and the user may choose other keys. `add()` therefore gives `true` before the answer; a refusal goes to the log. Add everything before `start()`. `mod3` and `mod5` are not possible |
+| `sway` | sway | Works in every window and keyboard layout, also after a reload of the config. `add()` gives `false` if the main config file or another `LMHotkey` of your program uses the combination; included files and other programs are not seen, their combination stops working. While a mode of sway such as `resize` is on, the hotkeys do not work, and one added at that moment works only in that mode. After a crash of your program the combination stays taken until sway reloads its config. Two limits of sway: releasing a modifier first ends the press, and if another key is pressed while you hold the combination, sway does not report the release, so the handler gets `false` only right before the next press |
+| `portal` | KDE Plasma, GNOME 48 or newer and other desktops with the GlobalShortcuts portal | The desktop asks the user after `start()` and after every change, and the user may choose other keys. `add()` therefore gives `true` before the answer; a refusal goes to the log, and `stop()` and `start()` ask again. Add everything before `start()`. `mod3` and `mod5` are not possible |
 | `xwayland` | Wayland desktops with neither | Only while a window of an X11 program is active. A warning goes to the log |
 | `windows` | Windows | As described on this page |
 

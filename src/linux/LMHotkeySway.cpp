@@ -5,6 +5,7 @@
 #include "LMAIC/LMJson.h"
 #include "LMAIC/LMLogger.h"
 #include "LMAIC/LMString.h"
+#include "LMWaylandSession.h"
 
 #include <X11/Xlib.h>
 #include <poll.h>
@@ -40,35 +41,22 @@ public:
         std::string payload{};
     };
 
-    explicit Ipc(const std::string& path) : mSocket(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        if (mSocket < 0 || path.size() >= sizeof(address.sun_path)) fail();
-        std::memcpy(address.sun_path, path.data(), path.size());
-        timeval limit{5, 0};
-        ::setsockopt(mSocket, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
-        ::setsockopt(mSocket, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
-        if (::connect(mSocket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) fail();
-    }
-    ~Ipc() { ::close(mSocket); }
+    explicit Ipc(std::string path) : mPath(std::move(path)) { open(); }
+    ~Ipc() { shut(); }
     Ipc(const Ipc&) = delete;
     Ipc& operator=(const Ipc&) = delete;
 
     [[nodiscard]] int fd() const noexcept { return mSocket; }
 
     [[nodiscard]] LMJson ask(std::uint32_t type, std::string_view payload) {
-        std::string message(kMagic);
-        const auto size = static_cast<std::uint32_t>(payload.size());
-        message.append(reinterpret_cast<const char*>(&size), sizeof(size));
-        message.append(reinterpret_cast<const char*>(&type), sizeof(type));
-        message.append(payload);
-        for (std::size_t sent = 0; sent < message.size();) {
-            const auto part = ::send(mSocket, message.data() + sent, message.size() - sent, MSG_NOSIGNAL);
-            if (part < 0 && errno == EINTR) continue;
-            if (part <= 0) throw LMException("LMHotkey: sway does not answer");
-            sent += static_cast<std::size_t>(part);
+        if (mSocket < 0) open();
+        try {
+            send(type, payload);
+            return lmaic::wayland::parseJson(read().payload);
+        } catch (...) {
+            shut();
+            throw;
         }
-        return LMJson::parse(read().payload);
     }
 
     [[nodiscard]] Message read() {
@@ -86,8 +74,39 @@ public:
     }
 
 private:
-    [[noreturn]] void fail() {
+    void open() {
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        mSocket = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (mSocket < 0 || mPath.size() >= sizeof(address.sun_path)) fail();
+        std::memcpy(address.sun_path, mPath.data(), mPath.size());
+        timeval limit{5, 0};
+        ::setsockopt(mSocket, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+        ::setsockopt(mSocket, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+        if (::connect(mSocket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) fail();
+    }
+
+    void shut() noexcept {
         if (mSocket >= 0) ::close(mSocket);
+        mSocket = -1;
+    }
+
+    void send(std::uint32_t type, std::string_view payload) {
+        std::string message(kMagic);
+        const auto size = static_cast<std::uint32_t>(payload.size());
+        message.append(reinterpret_cast<const char*>(&size), sizeof(size));
+        message.append(reinterpret_cast<const char*>(&type), sizeof(type));
+        message.append(payload);
+        for (std::size_t sent = 0; sent < message.size();) {
+            const auto part = ::send(mSocket, message.data() + sent, message.size() - sent, MSG_NOSIGNAL);
+            if (part < 0 && errno == EINTR) continue;
+            if (part <= 0) throw LMException("LMHotkey: sway does not answer");
+            sent += static_cast<std::size_t>(part);
+        }
+    }
+
+    [[noreturn]] void fail() {
+        shut();
         throw LMException("LMHotkey: cannot connect to sway");
     }
 
@@ -101,6 +120,7 @@ private:
         }
     }
 
+    std::string mPath{};
     int mSocket = -1;
 };
 
@@ -125,6 +145,10 @@ std::vector<std::string> words(std::string_view line) {
 
 bool usedInConfig(std::string_view config, const LMHotkeyCombo& combo) {
     std::map<std::string, std::string, std::greater<>> variables;
+    const auto expand = [&variables](std::string text) {
+        for (const auto& [name, value] : variables) LMString::replaceAllIn(text, name, value);
+        return text;
+    };
     int depth = 0;
     int skipped = 0;
     for (const auto& line : LMString::split(config, '\n')) {
@@ -142,7 +166,7 @@ bool usedInConfig(std::string_view config, const LMHotkeyCombo& combo) {
         }
         if (skipped != 0) continue;
         if (parts.front() == "set" && parts.size() > 2) {
-            variables[parts[1]] = parts[2];
+            variables[parts[1]] = expand(parts[2]);
             continue;
         }
         auto word = parts.begin();
@@ -150,16 +174,17 @@ bool usedInConfig(std::string_view config, const LMHotkeyCombo& combo) {
         else if (depth == 0) continue;
         while (word != parts.end() && word->starts_with("--")) ++word;
         if (word == parts.end()) continue;
-        std::string text = *word;
-        for (const auto& [name, value] : variables) LMString::replaceAllIn(text, name, value);
-        if (LMHotkeyCombo::parse(text) == combo) return true;
+        if (LMHotkeyCombo::parse(expand(*word)) == combo) return true;
     }
     return false;
 }
 
+std::mutex gTakenMutex;
+std::vector<std::pair<std::string, LMHotkeyCombo>> gTaken;
+
 class SwayHotkeys final : public WaylandHotkeys {
 public:
-    explicit SwayHotkeys(const std::string& path) : mCommands(path), mEvents(path) {
+    explicit SwayHotkeys(const std::string& path) : mPath(path), mCommands(path), mEvents(path) {
         if (!mEvents.ask(kSubscribe, R"(["binding","workspace"])")["success"].asBool()) {
             throw LMException("LMHotkey: sway refused the subscription");
         }
@@ -171,33 +196,38 @@ public:
     ~SwayHotkeys() override {
         finish();
         try {
-            for (const auto& binding : mBindings) release(binding);
+            for (const auto& binding : mBindings) unbind(binding);
         } catch (...) {
         }
+        for (const auto& binding : mBindings) giveBack(binding.combo);
     }
 
     [[nodiscard]] std::string name() const override { return "sway"; }
 
 protected:
     bool grab(Binding& binding) override {
+        {
+            const std::lock_guard lock(gTakenMutex);
+            const std::pair taken{mPath, binding.combo};
+            if (std::ranges::find(gTaken, taken) != gTaken.end()) return false;
+            gTaken.push_back(taken);
+        }
         try {
-            if (usedInConfig(mCommands.ask(kGetConfig, "")["config"].asString(), binding.combo)) return false;
-            if (bind(binding)) return true;
-            release(binding);
+            if (bind(binding, config())) return true;
         } catch (const LMException& error) {
             LMLogger::err("LMHotkey") << error;
         }
+        giveBack(binding.combo);
         return false;
     }
 
     void release(const Binding& binding) override {
-        const auto combo = swayCombo(binding.combo);
         try {
-            static_cast<void>(command("unbindsym --to-code " + combo));
-            static_cast<void>(command("unbindsym --to-code --release " + combo));
+            unbind(binding);
         } catch (const LMException& error) {
             if (!mFinished.load()) LMLogger::err("LMHotkey") << error;
         }
+        giveBack(binding.combo);
     }
 
     bool wait() override {
@@ -206,14 +236,21 @@ protected:
         if (fds[1].revents) drainWake();
         if (!fds[0].revents) return true;
         const auto message = mEvents.read();
-        const auto json = LMJson::parse(message.payload);
+        LMJson json;
+        try {
+            json = lmaic::wayland::parseJson(message.payload);
+        } catch (const LMJsonError& error) {
+            LMLogger::warn("LMHotkey") << "strange event from sway: " << error;
+            return true;
+        }
         Calls calls;
         {
             const std::lock_guard lock(mMutex);
             if (message.type == kWorkspaceEvent && json["change"].asString() == "reload") {
+                const auto text = config();
                 for (auto& binding : mBindings) {
                     event(calls, binding, false);
-                    if (!bind(binding)) LMLogger::warn("LMHotkey") << "cannot take " << binding.combo.toString() << " back after a reload of sway";
+                    if (!bind(binding, text)) LMLogger::warn("LMHotkey") << "cannot take " << binding.combo.toString() << " back after a reload of sway";
                 }
             } else if (message.type == kBindingEvent) {
                 const auto text = json["binding"]["command"].asString();
@@ -235,11 +272,33 @@ private:
         return "nop " + mPrefix + std::to_string(binding.id) + (pressed ? "-down" : "-up");
     }
 
-    [[nodiscard]] bool bind(Binding& binding) {
+    void giveBack(const LMHotkeyCombo& combo) const {
+        const std::lock_guard lock(gTakenMutex);
+        std::erase(gTaken, std::pair{mPath, combo});
+    }
+
+    [[nodiscard]] std::string config() { return mCommands.ask(kGetConfig, "")["config"].asString(); }
+
+    [[nodiscard]] bool bind(Binding& binding, std::string_view config) {
+        binding.held = false;
+        if (usedInConfig(config, binding.combo)) return false;
+        binding.held = true;
         const auto combo = swayCombo(binding.combo);
         binding.noRepeat = command("bindsym --to-code --no-repeat " + combo + " " + nop(binding, true));
-        return (binding.noRepeat || command("bindsym --to-code " + combo + " " + nop(binding, true))) &&
-               command("bindsym --to-code --release " + combo + " " + nop(binding, false));
+        if ((binding.noRepeat || command("bindsym --to-code " + combo + " " + nop(binding, true))) &&
+            command("bindsym --to-code --release " + combo + " " + nop(binding, false))) {
+            return true;
+        }
+        unbind(binding);
+        binding.held = false;
+        return false;
+    }
+
+    void unbind(const Binding& binding) {
+        if (!binding.held) return;
+        const auto combo = swayCombo(binding.combo);
+        static_cast<void>(command("unbindsym --to-code " + combo));
+        static_cast<void>(command("unbindsym --to-code --release " + combo));
     }
 
     [[nodiscard]] bool command(const std::string& text) {
@@ -247,6 +306,7 @@ private:
         return std::ranges::all_of(answer.array(), [](const LMJson& part) { return part["success"].asBool(); });
     }
 
+    std::string mPath{};
     Ipc mCommands;
     Ipc mEvents;
     std::string mPrefix{};

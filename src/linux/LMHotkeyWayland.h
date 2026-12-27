@@ -37,6 +37,7 @@ protected:
         bool pressed = false;
         bool told = false;
         bool noRepeat = false;
+        bool held = false;
     };
     using Calls = std::vector<std::pair<std::shared_ptr<Handler>, bool>>;
 

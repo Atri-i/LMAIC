@@ -3,13 +3,13 @@
 
 #include "LMAIC/LMException.h"
 #include "LMAIC/LMLogger.h"
+#include "LMWaylandSession.h"
 
 #include <sys/eventfd.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 
 namespace lmaic::hotkey {
 
@@ -130,8 +130,7 @@ void WaylandHotkeys::deliver(const Calls& calls) {
 }
 
 bool waylandSession() {
-    const char* display = std::getenv("WAYLAND_DISPLAY");
-    return display && *display;
+    return lmaic::wayland::session();
 }
 
 std::unique_ptr<WaylandHotkeys> openWayland() {

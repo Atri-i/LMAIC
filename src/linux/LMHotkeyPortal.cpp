@@ -24,6 +24,8 @@ constexpr const char* kService = "org.freedesktop.portal.Desktop";
 constexpr const char* kPath = "/org/freedesktop/portal/desktop";
 constexpr const char* kShortcuts = "org.freedesktop.portal.GlobalShortcuts";
 constexpr const char* kRegistry = "org.freedesktop.host.portal.Registry";
+constexpr const char* kRestart = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+                                 "arg0='org.freedesktop.portal.Desktop'";
 
 void check(int result, const char* what) {
     if (result < 0) throw LMException(std::string("LMHotkey: ") + what + ": " + std::strerror(-result));
@@ -62,10 +64,10 @@ public:
         sd_bus* bus = nullptr;
         check(sd_bus_open_user(&bus), "cannot connect to the session bus");
         mBus.reset(bus);
-        if (const auto id = appId(); !id.empty()) {
+        if (!mAppId.empty()) {
             Error error;
-            if (sd_bus_call_method(bus, kService, kPath, kRegistry, "Register", &error.value, nullptr, "sa{sv}", id.c_str(), 0) < 0) {
-                LMLogger::warn("LMHotkey") << "the desktop did not accept the application id " << id << ": "
+            if (sd_bus_call_method(bus, kService, kPath, kRegistry, "Register", &error.value, nullptr, "sa{sv}", mAppId.c_str(), 0) < 0) {
+                LMLogger::warn("LMHotkey") << "the desktop did not accept the application id " << mAppId << ": "
                                            << (error.value.message ? error.value.message : "unknown reason");
             }
         }
@@ -75,6 +77,7 @@ public:
         match(kShortcuts, "Activated", &onActivated);
         match(kShortcuts, "Deactivated", &onDeactivated);
         match("org.freedesktop.portal.Session", "Closed", &onClosed);
+        check(sd_bus_add_match(bus, nullptr, kRestart, &onRestart, this), "cannot listen to the session bus");
         launch();
     }
 
@@ -93,7 +96,10 @@ protected:
         mChanged = true;
         wake();
     }
-    void started() override { wake(); }
+    void started() override {
+        if (mSession.empty() && mRequest.empty()) mChanged = true;
+        wake();
+    }
 
     bool wait() override {
         while (true) {
@@ -148,6 +154,7 @@ private:
         std::replace(sender.begin(), sender.end(), '.', '_');
         mRequest = std::string(kPath) + "/request/" + sender + "/" + token;
         check(sd_bus_call_async(mBus.get(), nullptr, message.get(), &onReply, this, 0), "cannot ask the portal");
+        check(sd_bus_message_get_cookie(message.get(), &mCall), "cannot ask the portal");
     }
 
     void update() {
@@ -167,7 +174,12 @@ private:
     void close() {
         if (mSession.empty()) return;
         sd_bus_call_method_async(mBus.get(), nullptr, kService, mSession.c_str(), "org.freedesktop.portal.Session", "Close", nullptr, nullptr, "");
+        forget();
+    }
+
+    void forget() {
         mSession.clear();
+        mRequest.clear();
         for (auto& binding : mBindings) event(mCalls, binding, false);
     }
 
@@ -245,6 +257,8 @@ private:
 
     static int onReply(sd_bus_message* message, void* userdata, sd_bus_error*) {
         return guarded(userdata, [&](PortalHotkeys& self) {
+            std::uint64_t answered = 0;
+            if (sd_bus_message_get_reply_cookie(message, &answered) < 0 || answered != self.mCall) return;
             if (const auto* error = sd_bus_message_get_error(message)) {
                 self.mRequest.clear();
                 LMLogger::err("LMHotkey") << "the desktop refused the hotkeys: " << (error->message ? error->message : error->name);
@@ -269,15 +283,30 @@ private:
         return guarded(userdata, [&](PortalHotkeys& self) {
             const char* path = sd_bus_message_get_path(message);
             if (!path || self.mSession.empty() || self.mSession != path) return;
-            self.mSession.clear();
-            for (auto& binding : self.mBindings) self.event(self.mCalls, binding, false);
+            self.forget();
             LMLogger::warn("LMHotkey") << "the desktop took the hotkeys back";
+        });
+    }
+    static int onRestart(sd_bus_message* message, void* userdata, sd_bus_error*) {
+        return guarded(userdata, [&](PortalHotkeys& self) {
+            const char* name = nullptr;
+            const char* before = nullptr;
+            const char* now = nullptr;
+            check(sd_bus_message_read(message, "sss", &name, &before, &now), "strange signal from the session bus");
+            if (*before) self.forget();
+            if (!*now) return;
+            if (!self.mAppId.empty()) {
+                sd_bus_call_method_async(self.mBus.get(), nullptr, kService, kPath, kRegistry, "Register", nullptr, nullptr, "sa{sv}", self.mAppId.c_str(), 0);
+            }
+            self.mChanged = true;
         });
     }
 
     std::unique_ptr<sd_bus, BusDeleter> mBus{};
+    const std::string mAppId = appId();
     std::string mSession{};
     std::string mRequest{};
+    std::uint64_t mCall = 0;
     Calls mCalls{};
     unsigned mTokens = 0;
     bool mChanged = false;

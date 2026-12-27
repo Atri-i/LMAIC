@@ -284,6 +284,7 @@ struct LMHotkey::State {
     using Calls = std::vector<std::pair<std::shared_ptr<std::function<void(bool)>>, bool>>;
 
     std::unique_ptr<WaylandHotkeys> mWayland{};
+    bool mNested = false;
     Display* mDisplay{};
     Window mRoot{};
     int mWakeRead = -1;
@@ -423,7 +424,8 @@ LMHotkey::LMHotkey() : mState(std::make_unique<State>()) {
         return;
     }
     state.mDisplay = XOpenDisplay(nullptr);
-    if (state.mDisplay && waylandSession()) {
+    state.mNested = waylandSession();
+    if (state.mDisplay && state.mNested) {
         LMLogger::warn("LMHotkey") << "this Wayland desktop gives no global hotkeys, only windows of X11 programs will react";
     }
     if (!state.mDisplay) {
@@ -601,6 +603,6 @@ std::string LMHotkey::backend() const {
     if (mState->mWayland) {
         return mState->mWayland->name();
     }
-    return waylandSession() ? "xwayland" : "x11";
+    return mState->mNested ? "xwayland" : "x11";
 }
 // LMAIC framework

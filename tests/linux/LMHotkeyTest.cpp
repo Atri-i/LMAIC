@@ -579,15 +579,33 @@ void restartFromHandler() {
     expect(hotkey.running(), "start from outside after a stop in a handler");
 }
 
+void staleWaylandIsIgnored() {
+    FakeServer server;
+    const char* display = std::getenv("DISPLAY");
+    const std::string old = display ? display : "";
+    ::setenv("DISPLAY", ":77", 1);
+    ::setenv("WAYLAND_DISPLAY", "/nonexistent/lmaic", 1);
+    {
+        const LMHotkey hotkey;
+        expect(hotkey.backend() == "x11", "WAYLAND_DISPLAY of an ended session is ignored: " + hotkey.backend());
+    }
+    ::unsetenv("WAYLAND_DISPLAY");
+    if (display) ::setenv("DISPLAY", old.c_str(), 1);
+    else ::unsetenv("DISPLAY");
+}
+
 }
 
 int main() {
     ::unsetenv("WAYLAND_DISPLAY");
+    ::unsetenv("SWAYSOCK");
+    ::setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent", 1);
     parseAcceptsForms();
     parseRejectsGarbage();
     toStringRoundTrips();
     handlerExceptionsAreLogged();
     restartFromHandler();
+    staleWaylandIsIgnored();
 
     Display* const connection = XOpenDisplay(nullptr);
     if (lmaic::hotkey::displayAvailable()) {
