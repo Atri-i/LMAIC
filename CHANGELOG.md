@@ -11,6 +11,12 @@
 - `LMImage::resized` no longer reads outside the picture when a side is longer than 16 million pixels.
 - `LMImage` throws `std::length_error` for a size that does not fit into memory addresses; before, `setPixel` could write to a wrong address.
 
+**New**
+- `LMHttp`: `maxBodyBytes` limits the size of the answer. By default there is no limit, as before.
+- `LMImage::savePng` and `saveJpeg` keep the old picture if saving fails: they write a temporary file and then put it in place.
+- `cmake --install` and `find_package(LMAIC)`, with the modules as components. The new option `LMAIC_INSTALL` is off in a subproject.
+- CI also runs the tests with ASan, UBSan and TSan.
+
 **X11, Wayland and Windows**
 - `LMHotkey` works on Wayland: in sway directly, in KDE and GNOME 48 through the GlobalShortcuts portal. New: `backend()` and `lmaic::hotkey::setAppId()`.
 - `LMDesktop` works on Wayland: fully in sway, also in Hyprland and partly in KDE (these two were not tried on a real desktop yet). In GNOME and other desktops only keys, scrolling and text.
