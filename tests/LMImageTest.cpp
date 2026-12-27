@@ -1,14 +1,23 @@
 // LMAIC framework
+#include <LMAIC/LMFile.h>
 #include <LMAIC/LMImage.h>
 
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/stat.h>
+#endif
+
 #include <algorithm>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -318,9 +327,49 @@ void hugeSides() {
     expect(refused([] { static_cast<void>(LMImage(1, 1).resized(half, half)); }), "resize to an overflowing size is refused");
 }
 
+int filesIn(const std::filesystem::path& directory) {
+    return static_cast<int>(std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator()));
+}
+
+void savingKeepsTheOldPicture() {
+    const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-save";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "a.png";
+    expect(gradient().savePng(path) && LMImage(3, 3).savePng(path) && LMImage::load(path)->width() == 3, "a saved picture replaces the old one");
+    expect(gradient().saveJpeg(path) && LMImage::load(path)->width() == 4 && filesIn(directory) == 1, "no temporary files are left");
+    expect(!LMImage().savePng(path) && LMImage::load(path)->width() == 4, "an empty picture does not touch the file");
+    expect(!gradient().savePng(directory) && filesIn(directory) == 1, "a folder is not a file");
+    expect(!gradient().savePng(directory / "missing" / "a.png"), "a missing folder");
+#ifdef __linux__
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    std::filesystem::create_symlink("a.png", directory / "link.png");
+    expect(LMImage(5, 5).savePng(directory / "link.png") && std::filesystem::is_symlink(directory / "link.png") && LMImage::load(path)->width() == 5, "a link stays a link");
+    expect(std::filesystem::status(path).permissions() == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write), "the permissions stay");
+    rlimit old{};
+    getrlimit(RLIMIT_FSIZE, &old);
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    const rlimit tiny{20, old.rlim_max};
+    setrlimit(RLIMIT_FSIZE, &tiny);
+    const bool saved = gradient().savePng(path) || gradient().saveJpeg(path);
+    setrlimit(RLIMIT_FSIZE, &old);
+    std::signal(SIGXFSZ, handler);
+    expect(!saved && LMImage::load(path) && LMImage::load(path)->width() == 5 && filesIn(directory) == 2, "a failure in the middle keeps the old picture");
+    const auto pipe = directory / "pipe";
+    expect(mkfifo(pipe.c_str(), 0600) == 0, "mkfifo");
+    std::string received;
+    std::thread reader([&] { received = LMFile::read(pipe); });
+    expect(LMImage(2, 2).savePng(pipe), "saving into a pipe");
+    reader.join();
+    expect(received == LMImage(2, 2).encodePng() && std::filesystem::is_fifo(pipe), "a pipe is written to, not replaced");
+#endif
+    std::filesystem::remove_all(directory);
+}
+
 #ifdef __linux__
 void fullDiskIsNoticed() {
     expect(!LMImage(2, 2).savePng("/dev/full") && !LMImage(2, 2).saveJpeg("/dev/full"), "full disk is not a success");
+    expect(std::filesystem::is_character_file("/dev/full"), "a device is never replaced");
 }
 #endif
 
@@ -341,6 +390,7 @@ int main() {
     progressiveJpegIsWhole();
     pnmUsesItsMaximum();
     cameraRotation();
+    savingKeepsTheOldPicture();
 #ifdef __linux__
     fullDiskIsNoticed();
 #endif

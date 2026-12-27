@@ -20,11 +20,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace {
@@ -37,10 +37,19 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
     if (bytes.empty()) {
         return false;
     }
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    file.close();
-    return static_cast<bool>(file);
+    try {
+        // A device or a pipe, such as /dev/stdout, is written to and never replaced.
+        std::error_code error;
+        const auto status = std::filesystem::status(path, error);
+        if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
+            LMFile::write(path, bytes);
+        } else {
+            LMFile::writeAtomic(path, bytes);
+        }
+        return true;
+    } catch (const LMFileError&) {
+        return false;
+    }
 }
 
 size_t bytesOf(uint32_t width, uint32_t height) {

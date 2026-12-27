@@ -73,7 +73,7 @@ int main() {
 - `LMImage(width, height, bytes)` бросает `std::invalid_argument`, если байтов не `width * height * 4`.
 - `LMImage(width, height)`, `LMImage(width, height, bytes)` и `resized` бросают `std::length_error`, если размер не помещается в адреса памяти, и `std::bad_alloc`, если памяти не хватает.
 - `pixel` и `setPixel` бросают `std::out_of_range`, если `x` или `y` вне картинки.
-- Сохранение пишет прямо в файл и не атомарно. Если это важно, используйте `LMFile::writeAtomic(path, picture.encodePng())`.
+- `savePng` и `saveJpeg` пишут временный файл рядом с нужным и потом ставят его на место, как [`LMFile::writeAtomic`](LMFile.md). Если сохранить не удалось, старая картинка остаётся. Поэтому нужно право создавать файлы в этой папке. В устройства и каналы, например `/dev/stdout`, запись идёт напрямую.
 
 ## Потоки
 

@@ -73,7 +73,7 @@ It reads JPEG, PNG, GIF, BMP, TGA, PSD and PNM, and WebP if it is built in. It w
 - `LMImage(width, height, bytes)` throws `std::invalid_argument` if the number of bytes is not `width * height * 4`.
 - `LMImage(width, height)`, `LMImage(width, height, bytes)` and `resized` throw `std::length_error` if the size does not fit into memory addresses, and `std::bad_alloc` if there is not enough memory.
 - `pixel` and `setPixel` throw `std::out_of_range` if `x` or `y` is outside the picture.
-- Saving writes straight into the file and is not atomic. If that matters, use `LMFile::writeAtomic(path, picture.encodePng())`.
+- `savePng` and `saveJpeg` write a temporary file next to the target and then put it in place, like [`LMFile::writeAtomic`](LMFile.md). If saving fails, the old picture stays. So you must be allowed to create files in that folder. Devices and pipes, such as `/dev/stdout`, are written to directly.
 
 ## Threads
 
