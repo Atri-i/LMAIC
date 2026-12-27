@@ -69,7 +69,9 @@ target_link_libraries(hello PRIVATE LMAIC::LMAIC)
 
 The components are the modules. CMake stops if one of them was not built into the installed library; without `COMPONENTS` you get what is there. If the folder is not a standard one, configure your project with `-DCMAKE_PREFIX_PATH="$HOME/.local"`. The installed folder may be moved. When you build Windows programs from Linux, give the folder with the CMake files instead: `-DLMAIC_DIR=…/lib/cmake/LMAIC`.
 
-The library is static, so the [libraries it uses](#dependencies) with their headers must also be present where you build your program. A version matches if the first two numbers are the same and the installed one is not older: `find_package(LMAIC 0.2)`.
+To link LMAIC into a shared library of your own, build it with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`.
+
+The library is static, so the [libraries it uses](#dependencies) with their headers must also be present where you build your program. A version matches if the first two numbers are the same and the installed one is not older: `find_package(LMAIC 0.3)`.
 
 ## Options
 
