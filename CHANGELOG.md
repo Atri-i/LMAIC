@@ -12,6 +12,7 @@ The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be insta
 - `LMJson::save` returns `false` for values deeper than 512 levels and keeps the old file; before, it wrote a file that `load` refused.
 - `LMHotkey` on Linux: `stop()` and then `start()` inside a handler no longer switch the hotkeys off.
 - `LMImage::resized` no longer reads outside the picture when a side is longer than 16 million pixels.
+- `LMImage::decode` and `load` refuse a PNG that unpacks into far more data than its size says; before, a file of half a megabyte could take half a gigabyte of memory.
 - `LMImage` throws `std::length_error` for a size that does not fit into memory addresses; before, `setPixel` could write to a wrong address.
 
 **New**

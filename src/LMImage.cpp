@@ -4,6 +4,23 @@
 #include "LMAIC/LMFile.h"
 #include "LMFileReplace.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+
+namespace {
+
+thread_local uint64_t gUnpackLimit = UINT64_MAX;
+
+void* unpackMemory(void* old, size_t size) {
+    return size > gUnpackLimit ? nullptr : std::realloc(old, size);
+}
+
+}
+
+#define STBI_MALLOC(size) unpackMemory(nullptr, size)
+#define STBI_REALLOC(old, size) unpackMemory(old, size)
+#define STBI_FREE(old) std::free(old)
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_HDR
@@ -20,7 +37,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <new>
@@ -184,8 +200,13 @@ std::optional<Pixels> decodeStb(std::string_view bytes, uint64_t maxPixels) {
         !fits(width, std::abs(static_cast<int64_t>(height)), maxPixels)) {
         return std::nullopt;
     }
+    const auto columns = static_cast<uint64_t>(width);
+    const auto rows = static_cast<uint64_t>(std::abs(static_cast<int64_t>(height)));
+    const uint64_t picture = bytes.starts_with("\xFF\xD8") ? (columns + 32) * (rows + 32) * 4 : columns * rows * 16 + (columns + rows) * 8;
+    gUnpackLimit = picture + static_cast<uint64_t>(bytes.size()) * 2 + 65536;
     const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
         stbi_load_from_memory(data, size, &width, &height, &channels, 4), &stbi_image_free);
+    gUnpackLimit = UINT64_MAX;
     if (!pixels) {
         return std::nullopt;
     }

@@ -212,6 +212,17 @@ void sizeIsLimited() {
     }
 }
 
+void hiddenPixelsAreRefused() {
+    using namespace std::string_literals;
+    for (const auto& size : {"\0\0\0\1\0\0\0\1"s, "\0\0\0\1\0\0\x27\x10"s, "\0\0\x27\x10\0\0\0\1"s}) {
+        auto png = LMImage(2048, 2048).encodePng();
+        png.replace(16, 8, size);
+        expect(!LMImage::decode(png), "png that unpacks into more than its size says is refused");
+    }
+    expect(LMImage::decode(LMImage(1, 5000).encodePng()).has_value(), "tall thin png decodes");
+    expect(LMImage::decode(LMImage(5000, 1).encodeJpeg()).has_value(), "wide thin jpeg decodes");
+}
+
 void lackOfMemoryIsNullopt() {
     const auto png = LMImage(200, 200).encodePng();
     const auto jpg = LMImage(200, 200).encodeJpeg();
@@ -522,6 +533,7 @@ int main() {
     pixelsRoundTrip();
     pixelChecksBothSides();
     sizeIsLimited();
+    hiddenPixelsAreRefused();
     lackOfMemoryIsNullopt();
     topDownBmp();
     damagedFilesAreSafe();
