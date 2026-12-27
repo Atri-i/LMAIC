@@ -71,10 +71,13 @@ void convertsEveryKindOfValue() {
             << std::string("s") << ' ' << std::string_view("v") << ' ' << FakeString{"text"} << ' '
             << Point{1, 2} << ' ' << 3.5 << ' ' << std::runtime_error("boom");
         logger.log(LMLogLevel::Info, "Time") << std::chrono::seconds(0);
+        const char* nothing = nullptr;
+        logger.log(LMLogLevel::Info, "Null") << nothing << "!";
     }
     const std::string content = readFile(path);
     expect(content.find("[Values][INFO]: s v text (1, 2) 3.5 (std::runtime_error) boom\n") != std::string::npos,
            "value conversion");
+    expect(content.find("[Null][INFO]: (null)!\n") != std::string::npos, "a null pointer is not read");
     expect(content.find("[Time][INFO]: 1970-01-01 00:00:00\n") != std::string::npos, "seconds as timestamp");
     std::filesystem::remove(path);
 }

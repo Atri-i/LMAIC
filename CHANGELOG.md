@@ -47,6 +47,7 @@ The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be insta
 - `LMSpeech` gives valid UTF-8 even for a broken `\u` pair, and `LMAudioClip::tone` gives silence for a frequency that is not a number.
 - The log file is no longer passed on to programs that your program starts.
 - `LMLogger::global()` works until the very end of the program. Before, lines from pool threads and static objects at exit could get lost or crash.
+- A null `const char*` in a log line is written as `(null)`; before, it ended the program.
 - `LMEventLoop` frees cancelled timers along the way; before, each of them kept its memory until its time came.
 - `LMAudioPlayer` with PulseAudio: `waitIdle()` could return too early if a short clip was started just when another one ended.
 

@@ -42,7 +42,9 @@ void appendException(std::string& out, const std::exception& exception);
 
 template <Appendable T>
 void append(std::string& out, const T& value) {
-    if constexpr (StringLike<T>) {
+    if constexpr (std::is_pointer_v<T> && StringLike<T>) {
+        out.append(value ? std::string_view(value) : std::string_view("(null)"));
+    } else if constexpr (StringLike<T>) {
         out.append(std::string_view(value));
     } else if constexpr (ConvertibleToStdString<T>) {
         out.append(value.toStdString());
