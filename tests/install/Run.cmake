@@ -18,7 +18,8 @@ run("${CMAKE_COMMAND}" --install "${BUILD}" ${config} --prefix "${root}/first")
 file(RENAME "${root}/first" "${root}/moved")
 
 set(options "-DCMAKE_PREFIX_PATH=${root}/moved" "-DVERSION=${VERSION}" "-DMODULES=${MODULES}"
-        "-DCMAKE_CXX_FLAGS=${FLAGS}" "-DCMAKE_EXE_LINKER_FLAGS=${LINKER_FLAGS}")
+        "-DCMAKE_CXX_FLAGS=${FLAGS}" "-DCMAKE_EXE_LINKER_FLAGS=${LINKER_FLAGS}"
+        "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=${LTO}")
 if (TOOLCHAIN)
     file(GLOB_RECURSE package "${root}/moved/LMAICConfig.cmake")
     get_filename_component(package "${package}" DIRECTORY)

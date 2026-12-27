@@ -18,6 +18,6 @@ endforeach()
 
 if (NOT MSVC)
     add_executable(whole main.cpp)
-    target_link_options(whole PRIVATE "SHELL:-Wl,--whole-archive $<TARGET_FILE:LMAIC::LMAIC> -Wl,--no-whole-archive")
+    target_link_options(whole PRIVATE "LINKER:--whole-archive" "$<TARGET_FILE:LMAIC::LMAIC>" "LINKER:--no-whole-archive")
     target_link_libraries(whole PRIVATE LMAIC::LMAIC)
 endif()
