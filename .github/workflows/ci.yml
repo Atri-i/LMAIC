@@ -27,6 +27,33 @@ jobs:
       - name: Test
         run: xvfb-run -a ctest --test-dir build --output-on-failure --timeout 180
 
+  sanitizers:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan and UBSan
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=all
+          - name: TSan
+            flags: -fsanitize=thread
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config g++-14 libcurl4-openssl-dev libwebp-dev libpulse-dev libx11-dev libxtst-dev libxi-dev libsystemd-dev dbus xvfb
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_CXX_FLAGS="-O1 ${{ matrix.flags }}"
+          cmake --build build
+      - name: Test
+        run: |
+          # Sanitizers cannot start when the kernel moves memory around too much.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          xvfb-run -a ctest --test-dir build --output-on-failure --timeout 180
+
   windows:
     runs-on: windows-latest
     defaults:
