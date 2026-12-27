@@ -17,7 +17,6 @@ endmacro()
 @LMAIC_DEPENDENCIES@
 include("${CMAKE_CURRENT_LIST_DIR}/LMAICTargets.cmake")
 
-# The modules are the components of the package.
 foreach(LMAIC_MODULE @LMAIC_BUILT_MODULES@)
     set(LMAIC_${LMAIC_MODULE}_FOUND TRUE)
 endforeach()

@@ -60,7 +60,6 @@ Shortcut splitShortcut(const std::string& shortcut) {
     return result;
 }
 
-// Numbers of the Linux input system. They name places on a US keyboard, not letters of the current layout.
 std::optional<int> keyCode(const std::string& key) {
     static constexpr std::array<std::string_view, 5> rows{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ""};
     static constexpr std::array<int, 4> starts{2, 16, 30, 44};
@@ -99,7 +98,6 @@ LMJson parse(const std::string& text, const char* program) {
     }
 }
 
-// Input and clipboard for every Wayland desktop; windows are left to the classes below.
 class PlainDesktop : public DesktopBackend {
 public:
     explicit PlainDesktop(bool virtualKeyboard, std::string desktop = {}) : mVirtualKeyboard(virtualKeyboard), mDesktop(std::move(desktop)) {}
@@ -122,7 +120,6 @@ public:
         const auto parsed = splitShortcut(shortcut);
         std::vector<std::string> arguments;
         if (mVirtualKeyboard && LMProcess::which("wtype")) {
-            // Without a real keyboard windows need a moment to notice the one that wtype creates.
             arguments = {"wtype", "-s", "60"};
             for (const auto& modifier : parsed.modifiers) arguments.insert(arguments.end(), {"-M", modifier});
             arguments.insert(arguments.end(), {"-k", parsed.key});
@@ -146,7 +143,6 @@ public:
         run({"ydotool", "mousemove", "--wheel", "-x", "0", "-y", std::to_string(up ? amount : -amount)});
     }
 
-    // wl-copy may return before the desktop knows about the new text.
     void copy(const std::string& text) override {
         run({"wl-copy", "--type", "text/plain"}, 3s, text);
         for (const auto deadline = std::chrono::steady_clock::now() + 2s; pasted() != text;) {
@@ -255,7 +251,6 @@ private:
 
     static void command(const std::string& text) { run({"swaymsg", "--", text}); }
 
-    // Windows in the order of their last use.
     static std::vector<Window> windows() {
         const auto tree = parse(run({"swaymsg", "-r", "-t", "get_tree"}), "swaymsg");
         std::vector<Window> result;
@@ -417,7 +412,6 @@ public:
             for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
                 const auto window = windowId(trim(*line));
                 if (browser(window).empty()) continue;
-                // A window on all desktops has no number.
                 const auto desktop = run({"kdotool", "get_desktop_for_window", window});
                 const bool everywhere = !LMString::toInt(desktop);
                 if (!everywhere && !ignored.empty() && desktop == ignored) continue;
@@ -436,7 +430,6 @@ public:
     void fullscreen() override { invoke("Window Fullscreen"); }
 
 private:
-    // kdotool counts desktops from 1, KWin from 0.
     static std::string desktopNumber(const std::string& name) {
         const auto answer = parse(run({"busctl", "--user", "--json=short", "get-property", "org.kde.KWin", "/VirtualDesktopManager",
                                        "org.kde.KWin.VirtualDesktopManager", "desktops"}),

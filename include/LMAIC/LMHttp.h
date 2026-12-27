@@ -33,7 +33,6 @@ struct LMHttpRequest {
     std::function<void(std::string_view)> onData{};
     std::shared_ptr<std::atomic_bool> cancelled{};
     bool redirects = true;
-    // The most bytes of the body to receive, 0 for no limit. A longer answer is an LMHttpError.
     std::uint64_t maxBodyBytes = 0;
 };
 

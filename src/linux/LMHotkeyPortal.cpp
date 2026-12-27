@@ -46,7 +46,6 @@ struct Error {
     ~Error() { sd_bus_error_free(&value); }
 };
 
-// Trigger in the form of the XDG shortcuts specification; empty if it cannot be written there.
 std::string trigger(const LMHotkeyCombo& combo) {
     if (combo.modifiers & (Mod3Mask | Mod5Mask)) return {};
     std::string text;
@@ -142,7 +141,6 @@ private:
         return Message(message);
     }
 
-    // The answer comes later as a signal of the request object; its path is known before the call.
     void send(const Message& message, const std::string& token) {
         const char* unique = nullptr;
         check(sd_bus_get_unique_name(mBus.get(), &unique), "cannot ask the portal");
@@ -152,7 +150,6 @@ private:
         check(sd_bus_call_async(mBus.get(), nullptr, message.get(), &onReply, this, 0), "cannot ask the portal");
     }
 
-    // The portal accepts shortcuts only once for a session, so every change needs a new session.
     void update() {
         const std::lock_guard lock(mMutex);
         if (!mChanged || !mRunning.load() || !mRequest.empty()) return;
@@ -254,7 +251,6 @@ private:
                 self.close();
                 return;
             }
-            // Old portals choose the path of the request themselves.
             const char* path = nullptr;
             if (!self.mRequest.empty() && sd_bus_message_read(message, "o", &path) > 0) self.mRequest = path;
         });

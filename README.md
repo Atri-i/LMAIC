@@ -10,7 +10,7 @@ LMAIC is a light C++20 framework for Linux and Windows. It is one static library
 (logs, files, HTTP, images, strings, exceptions) and optional modules that you switch on by name
 (JSON, async, processes, audio, hotkeys, speech, desktop control). The public headers are the same on both systems.
 
-> **Early version (0.2.1).** The API may still change. What is new: [changes](CHANGELOG.md).
+> **Early version (0.3.0).** The API may still change. What is new: [changes](CHANGELOG.md).
 
 ## First program
 

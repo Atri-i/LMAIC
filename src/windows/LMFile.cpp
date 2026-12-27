@@ -86,7 +86,6 @@ bool mayWrite(const std::filesystem::path& path) {
         if (file || ::GetLastError() != ERROR_ACCESS_DENIED) return true;
         const DWORD attributes = ::GetFileAttributesW(path.c_str());
         const bool readOnly = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0;
-        // Access is also denied for a moment while another thread replaces the file.
         if (readOnly || attempt == 40) return false;
         ::Sleep(attempt < 10 ? 1 : 10);
     }

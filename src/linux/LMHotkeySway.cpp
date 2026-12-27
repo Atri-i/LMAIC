@@ -123,7 +123,6 @@ std::vector<std::string> words(std::string_view line) {
     return result;
 }
 
-// Looks only at the main part of the config: sway tells nothing about included files.
 bool usedInConfig(std::string_view config, const LMHotkeyCombo& combo) {
     std::map<std::string, std::string, std::greater<>> variables;
     int depth = 0;
@@ -220,7 +219,6 @@ protected:
                 const auto text = json["binding"]["command"].asString();
                 for (auto& binding : mBindings) {
                     if (text == nop(binding, true)) {
-                        // sway forgets the release if another key was pressed in between.
                         if (binding.noRepeat) event(calls, binding, false);
                         event(calls, binding, true);
                     }
@@ -237,10 +235,8 @@ private:
         return "nop " + mPrefix + std::to_string(binding.id) + (pressed ? "-down" : "-up");
     }
 
-    // --to-code keeps the key working in every keyboard layout.
     [[nodiscard]] bool bind(Binding& binding) {
         const auto combo = swayCombo(binding.combo);
-        // Old versions of sway do not know --no-repeat.
         binding.noRepeat = command("bindsym --to-code --no-repeat " + combo + " " + nop(binding, true));
         return (binding.noRepeat || command("bindsym --to-code " + combo + " " + nop(binding, true))) &&
                command("bindsym --to-code --release " + combo + " " + nop(binding, false));

@@ -38,7 +38,6 @@ bool depthFits(const LMJson& json, int depth) {
     return true;
 }
 
-// Only for a valid JSON number that does not fit into double: tells a number too close to zero from a too large one.
 bool tooSmall(std::string_view number) noexcept {
     if (number.starts_with('-')) {
         number.remove_prefix(1);

@@ -209,7 +209,6 @@ std::u32string toUtf32(std::string_view text) {
             i += 1;
             continue;
         }
-        // Cut off by the end of the text, half of a surrogate pair or outside Unicode.
         if (present < length || (point >= 0xD800 && point <= 0xDFFF) || point > 0x10FFFF) {
             point = U'�';
         }

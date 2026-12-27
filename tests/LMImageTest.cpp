@@ -414,7 +414,6 @@ void longNamesAreSaved() {
     std::filesystem::remove(path);
 }
 
-// /dev/stdout is a link to /proc/self/fd/1; another descriptor behaves the same.
 void redirectedOutputIsReplaced() {
     const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-output";
     std::filesystem::remove_all(directory);

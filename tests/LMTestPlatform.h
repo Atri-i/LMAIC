@@ -28,7 +28,6 @@ inline void stopSocket(Socket socket) {
     ::shutdown(socket, SD_BOTH);
     ::closesocket(socket);
 }
-// Ends calls that wait on the socket in another thread. Join that thread, then call releaseSocket.
 inline void wakeSocket(Socket socket) { stopSocket(socket); }
 inline void releaseSocket(Socket) {}
 inline void initSockets() {
@@ -45,7 +44,6 @@ inline void stopSocket(Socket socket) {
     ::shutdown(socket, SHUT_RDWR);
     ::close(socket);
 }
-// Ends calls that wait on the socket in another thread. Join that thread, then call releaseSocket.
 inline void wakeSocket(Socket socket) { ::shutdown(socket, SHUT_RDWR); }
 inline void releaseSocket(Socket socket) { ::close(socket); }
 inline void initSockets() {}

@@ -410,7 +410,6 @@ struct LMAudioPlayer::Impl {
         pa_buffer_attr attr{};
         attr.maxlength = static_cast<uint32_t>(-1);
         attr.tlength = targetBytes();
-        // One frame starts at once like 0, but with 0 PulseAudio plays silence after the end and may not report it for 30 seconds.
         attr.prebuf = static_cast<uint32_t>(pa_frame_size(&mStreamSpec));
         attr.minreq = std::max<uint32_t>(bytesFor(mStreamSpec, std::chrono::milliseconds(10)), 4);
         attr.fragsize = static_cast<uint32_t>(-1);

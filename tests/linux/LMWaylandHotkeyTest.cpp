@@ -72,7 +72,6 @@ private:
     std::string mText{};
 };
 
-// Speaks the part of the sway protocol that LMHotkey uses.
 class FakeSway {
 public:
     FakeSway() {
@@ -146,7 +145,6 @@ private:
                                "mode \"resize\" {\n bindsym $mod+r mode default\n}\nbindsym {\n $mod+e exec e\n}\n";
             send(client, type, config.dump());
         } else {
-            // Old versions of sway do not know --no-repeat.
             const auto noRepeat = text.find("--no-repeat ");
             if (noRepeat != std::string::npos && old) return send(client, type, R"([{"success":false}])");
             if (text.starts_with("bindsym ")) mBindings.insert(LMString::replaceAll(text.substr(8), "--no-repeat ", ""));
@@ -258,7 +256,6 @@ void swayHotkeys() {
 
 #ifdef LMAIC_PORTAL_TEST
 
-// The part of xdg-desktop-portal that LMHotkey uses, on the private bus of the test.
 class FakePortal {
 public:
     FakePortal() {

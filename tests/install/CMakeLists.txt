@@ -17,7 +17,6 @@ foreach(MODULE IN LISTS MODULES)
 endforeach()
 
 if (NOT MSVC)
-    # Every part of the library, so that a forgotten dependency of any module is an error.
     add_executable(whole main.cpp)
     target_link_options(whole PRIVATE "SHELL:-Wl,--whole-archive $<TARGET_FILE:LMAIC::LMAIC> -Wl,--no-whole-archive")
     target_link_libraries(whole PRIVATE LMAIC::LMAIC)

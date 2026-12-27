@@ -39,14 +39,12 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
         return false;
     }
     try {
-        // A device or a pipe, such as /dev/stdout, is written to and never replaced.
         std::error_code error;
         const auto status = std::filesystem::status(path, error);
         if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
             LMFile::write(path, bytes);
             return true;
         }
-        // Replacing needs only the right to change the folder, so a protected file is checked for here.
         if (!lmaic::file::mayWrite(path)) {
             return false;
         }

@@ -1,7 +1,6 @@
 # LMAIC framework
 include(CMakePackageConfigHelpers)
 
-# Audio and Hotkey are skipped when their libraries are missing.
 set(LMAIC_BUILT_MODULES ${LMAIC_ENABLED_MODULES})
 get_target_property(LMAIC_DEFINITIONS LMAIC INTERFACE_COMPILE_DEFINITIONS)
 foreach(LMAIC_MODULE Audio Hotkey)
@@ -11,7 +10,6 @@ foreach(LMAIC_MODULE Audio Hotkey)
     endif()
 endforeach()
 
-# LMAIC is a static library, so programs link with everything it uses.
 get_target_property(LMAIC_LINKED LMAIC LINK_LIBRARIES)
 set(LMAIC_DEPENDENCIES "find_dependency(Threads)\n")
 if ("CURL::libcurl" IN_LIST LMAIC_LINKED)

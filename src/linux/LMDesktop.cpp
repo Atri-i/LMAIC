@@ -167,7 +167,6 @@ private:
 };
 
 class BspwmDesktop final : public X11Desktop {
-    // bspc fails when there is nothing to change, so ask whether the wanted state is already there.
     static void ensure(const std::vector<std::string>& command, const std::vector<std::string>& query) {
         try {
             run(command);
@@ -218,7 +217,6 @@ public:
     }
 };
 
-// Only a running bspwm answers. The name of the window manager says nothing: "wmname LG3D" is common in bspwmrc.
 bool runsBspwm() {
     if (!LMProcess::which("bspc")) return false;
     try {

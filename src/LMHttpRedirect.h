@@ -19,7 +19,6 @@ inline constexpr int kMaxRedirects = 30;
     throw LMHttpError("Maximum (" + std::to_string(kMaxRedirects) + ") redirects followed");
 }
 
-// Adds a piece to the size of the body. limit 0: no limit.
 inline void countBody(std::uint64_t& received, std::uint64_t piece, std::uint64_t limit) {
     if (limit != 0 && piece > limit - received) throw LMHttpError("the body is longer than " + std::to_string(limit) + " bytes");
     received += piece;

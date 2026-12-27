@@ -589,7 +589,6 @@ int main() {
     handlerExceptionsAreLogged();
     restartFromHandler();
 
-    // Xvfb restarts when its last client leaves and refuses connections for a moment.
     Display* const connection = XOpenDisplay(nullptr);
     if (lmaic::hotkey::displayAvailable()) {
         startStopIsQuick();

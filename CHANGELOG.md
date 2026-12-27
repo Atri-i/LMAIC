@@ -2,8 +2,11 @@
 
 [Main page](README.md) · [Русский](CHANGELOG.ru.md)
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
+The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be installed and found with `find_package`.
+
+**Fixes**
 - `LMJson` reads objects with very many keys quickly: the time no longer grows with the square of their number.
 - `LMJson` reads numbers too close to zero, such as `1e-400`, as 0 instead of refusing them.
 - `LMJson::save` returns `false` for values deeper than 512 levels and keeps the old file; before, it wrote a file that `load` refused.

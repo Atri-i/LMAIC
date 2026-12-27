@@ -50,7 +50,6 @@ jobs:
           cmake --build build
       - name: Test
         run: |
-          # Sanitizers cannot start when the kernel moves memory around too much.
           sudo sysctl -w vm.mmap_rnd_bits=28
           xvfb-run -a ctest --test-dir build --output-on-failure --timeout 180
 

@@ -1,5 +1,4 @@
 # LMAIC framework
-# Installs LMAIC into the build folder, moves it and builds a program with find_package(LMAIC).
 function(run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result)
     if (NOT result EQUAL 0)
@@ -21,7 +20,6 @@ file(RENAME "${root}/first" "${root}/moved")
 set(options "-DCMAKE_PREFIX_PATH=${root}/moved" "-DVERSION=${VERSION}" "-DMODULES=${MODULES}"
         "-DCMAKE_CXX_FLAGS=${FLAGS}" "-DCMAKE_EXE_LINKER_FLAGS=${LINKER_FLAGS}")
 if (TOOLCHAIN)
-    # Toolchains look for packages only in the target system.
     file(GLOB_RECURSE package "${root}/moved/LMAICConfig.cmake")
     get_filename_component(package "${package}" DIRECTORY)
     list(APPEND options "-DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN}" "-DLMAIC_DIR=${package}")

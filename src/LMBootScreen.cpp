@@ -160,12 +160,10 @@ const std::vector<Slot>& frameworkSlots() {
     return all;
 }
 
-// NaN counts as 0.
 double part01(double value) {
     return value > 0 ? std::min(value, 1.0) : 0;
 }
 
-// The step of an animation that repeats after the given number of steps, for any time.
 int stepOf(double steps, int cycle) {
     return std::isfinite(steps) ? static_cast<int>(std::fmod(steps, cycle)) : 0;
 }

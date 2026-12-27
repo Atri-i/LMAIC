@@ -92,7 +92,6 @@ SystemInfo systemInfo() {
     return info;
 }
 
-// The headers of older MinGW-w64 do not declare these two functions, and Windows before 1607 does not have them.
 template <typename Function>
 Function* kernelFunction(const char* name) noexcept {
     const HMODULE kernel = ::GetModuleHandleW(L"kernel32.dll");

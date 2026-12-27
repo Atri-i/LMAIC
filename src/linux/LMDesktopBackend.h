@@ -17,7 +17,6 @@ struct DesktopBackend {
     DesktopBackend& operator=(const DesktopBackend&) = delete;
     virtual ~DesktopBackend() = default;
 
-    // false: the system does not tell programs about windows, input goes to whatever is active.
     [[nodiscard]] virtual bool seesWindows() const { return true; }
     [[nodiscard]] virtual std::string windowId(const std::string& window) const = 0;
     [[nodiscard]] virtual std::string active() = 0;
