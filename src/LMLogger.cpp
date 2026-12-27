@@ -67,7 +67,7 @@ LMLogger::LMLogger(std::filesystem::path logFile) : LMLogger() {
 }
 
 LMLogger& LMLogger::global() {
-    static LMLogger logger;
+    static LMLogger& logger = *new LMLogger;
     return logger;
 }
 

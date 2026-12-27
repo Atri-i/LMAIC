@@ -4,6 +4,7 @@
 #include "LMTestPlatform.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -144,15 +145,30 @@ void linesStayWholeAcrossThreads() {
     std::filesystem::remove(path);
 }
 
+struct LastWords {
+    std::filesystem::path path = temporaryLogPath("exit");
+    ~LastWords() {
+        LMLogger::info("Exit") << "still here";
+        const bool written = readFile(path).find("[Exit][INFO]: still here\n") != std::string::npos;
+        std::filesystem::remove(path);
+        if (written) return;
+        std::cerr << "FAIL: the log works until the end of the program\n";
+        std::_Exit(1);
+    }
+};
+
 }
 
 int main() {
+    static const LastWords last;
     writesTaggedLineToFile();
     convertsEveryKindOfValue();
     emptyMessagePrintsTagAsMessage();
     staticCallsGoToGlobal();
     macrosRespectFlags();
     linesStayWholeAcrossThreads();
+    LMLogger::setLogFileForGlobal(last.path);
+    LMLogger::global().setPrefix(std::string(100, '-'));
 
     if (gFailures == 0) {
         std::cout << "LMAIC tests passed\n";
