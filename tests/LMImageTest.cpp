@@ -3,8 +3,10 @@
 #include <LMAIC/LMImage.h>
 
 #ifdef __linux__
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -366,7 +368,70 @@ void savingKeepsTheOldPicture() {
     std::filesystem::remove_all(directory);
 }
 
+void savingRespectsPermissions() {
+    using std::filesystem::perms;
 #ifdef __linux__
+    if (::geteuid() == 0) {
+        std::cout << "LMImage: the permission tests are skipped, root may write everywhere\n";
+        return;
+    }
+#endif
+    const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-permissions";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "a.png";
+    expect(LMImage(3, 3).savePng(path), "a picture to protect");
+    const auto old = LMFile::read(path);
+    const auto kept = [&] { return LMFile::read(path) == old && filesIn(directory) == 1; };
+
+    std::filesystem::permissions(path, perms::owner_read);
+    expect(!gradient().savePng(path) && !gradient().saveJpeg(path) && kept(), "a read-only file is not replaced");
+#ifdef __linux__
+    std::filesystem::permissions(directory, perms::owner_read | perms::owner_exec);
+    expect(!gradient().savePng(path) && kept(), "a read-only file in a read-only folder");
+    std::filesystem::permissions(directory, perms::owner_all);
+    std::filesystem::permissions(path, perms::owner_read | perms::owner_write);
+
+    struct stat before {};
+    struct stat after {};
+    ::stat(path.c_str(), &before);
+    std::filesystem::permissions(directory, perms::owner_read | perms::owner_exec);
+    expect(gradient().savePng(path) && LMFile::read(path) == gradient().encodePng(), "no temporary file: the picture is written directly");
+    expect(LMImage(2, 2).savePng(path) && LMFile::read(path) == LMImage(2, 2).encodePng(), "a shorter picture leaves no old bytes behind");
+    ::stat(path.c_str(), &after);
+    expect(before.st_ino == after.st_ino && filesIn(directory) == 1, "the file itself was written");
+    expect(!gradient().savePng(directory / "new.png") && filesIn(directory) == 1, "a new file in a read-only folder");
+    std::filesystem::permissions(directory, perms::owner_all);
+#endif
+    std::filesystem::permissions(path, perms::owner_all);
+    std::filesystem::remove_all(directory);
+}
+
+#ifdef __linux__
+void longNamesAreSaved() {
+    const auto path = std::filesystem::temp_directory_path() / (std::string(250, 'a') + ".png");
+    expect(gradient().savePng(path) && LMFile::read(path) == gradient().encodePng(), "no room in the name for a temporary file");
+    std::filesystem::remove(path);
+}
+
+// /dev/stdout is a link to /proc/self/fd/1; another descriptor behaves the same.
+void redirectedOutputIsReplaced() {
+    const auto directory = std::filesystem::temp_directory_path() / "lmaic-image-output";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "out.png";
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    expect(fd >= 0 && gradient().savePng("/dev/fd/" + std::to_string(fd)), "saving into redirected output");
+    struct stat opened {};
+    struct stat named {};
+    ::fstat(fd, &opened);
+    ::stat(path.c_str(), &named);
+    expect(opened.st_ino != named.st_ino && opened.st_size == 0, "the open file is replaced, not written to");
+    expect(LMFile::read(path) == gradient().encodePng() && filesIn(directory) == 1, "the new file has the picture");
+    ::close(fd);
+    std::filesystem::remove_all(directory);
+}
+
 void fullDiskIsNoticed() {
     expect(!LMImage(2, 2).savePng("/dev/full") && !LMImage(2, 2).saveJpeg("/dev/full"), "full disk is not a success");
     expect(std::filesystem::is_character_file("/dev/full"), "a device is never replaced");
@@ -391,7 +456,10 @@ int main() {
     pnmUsesItsMaximum();
     cameraRotation();
     savingKeepsTheOldPicture();
+    savingRespectsPermissions();
 #ifdef __linux__
+    longNamesAreSaved();
+    redirectedOutputIsReplaced();
     fullDiskIsNoticed();
 #endif
     jpegSizeLimit();

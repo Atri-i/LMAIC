@@ -73,7 +73,10 @@ It reads JPEG, PNG, GIF, BMP, TGA, PSD and PNM, and WebP if it is built in. It w
 - `LMImage(width, height, bytes)` throws `std::invalid_argument` if the number of bytes is not `width * height * 4`.
 - `LMImage(width, height)`, `LMImage(width, height, bytes)` and `resized` throw `std::length_error` if the size does not fit into memory addresses, and `std::bad_alloc` if there is not enough memory.
 - `pixel` and `setPixel` throw `std::out_of_range` if `x` or `y` is outside the picture.
-- `savePng` and `saveJpeg` write a temporary file next to the target and then put it in place, like [`LMFile::writeAtomic`](LMFile.md). If saving fails, the old picture stays. So you must be allowed to create files in that folder. Devices and pipes, such as `/dev/stdout`, are written to directly.
+- `savePng` and `saveJpeg` write a temporary file next to the target and then put it in place, like [`LMFile::writeAtomic`](LMFile.md). If saving fails, the old picture stays.
+- A file that you may not write to is not replaced: `savePng` and `saveJpeg` return `false`, even if you may create files in that folder.
+- If the temporary file cannot be created, for example because the folder is read-only, but the file itself may be written to, the picture is written straight into it. Only then can a failure in the middle damage the old picture.
+- Devices and pipes are written to directly. This is also true for `/dev/stdout` when it is a terminal or a pipe. If it is redirected to a regular file (`program > a.png`), that file is replaced like any other: what was in it is gone, and what the program prints later goes to the old file, not to the new one.
 
 ## Threads
 

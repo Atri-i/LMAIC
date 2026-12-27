@@ -2,6 +2,7 @@
 #include "LMAIC/LMImage.h"
 
 #include "LMAIC/LMFile.h"
+#include "LMFileReplace.h"
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -43,8 +44,16 @@ bool writeFile(const std::filesystem::path& path, const std::string& bytes) {
         const auto status = std::filesystem::status(path, error);
         if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
             LMFile::write(path, bytes);
-        } else {
+            return true;
+        }
+        // Replacing needs only the right to change the folder, so a protected file is checked for here.
+        if (!lmaic::file::mayWrite(path)) {
+            return false;
+        }
+        try {
             LMFile::writeAtomic(path, bytes);
+        } catch (const lmaic::file::NoTemporaryFile&) {
+            LMFile::write(path, bytes);
         }
         return true;
     } catch (const LMFileError&) {

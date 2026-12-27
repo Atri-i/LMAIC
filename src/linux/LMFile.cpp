@@ -95,11 +95,16 @@ void append(const std::filesystem::path& path, std::string_view bytes) {
 
 namespace lmaic::file {
 
+bool mayWrite(const std::filesystem::path& path) {
+    if (::faccessat(AT_FDCWD, path.c_str(), W_OK, AT_EACCESS) == 0) return true;
+    return errno != EACCES && errno != EPERM && errno != EROFS;
+}
+
 void replaceAtomically(const std::filesystem::path& link, std::string_view bytes, Mode mode) {
     const auto path = linkTarget(link);
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
-    if (fd < 0) throw LMFileError(describe("cannot create temporary file for", path));
+    if (fd < 0) throw NoTemporaryFile(describe("cannot create temporary file for", path));
     try {
         if (mode == Mode::Keep && ::fchmod(fd, modeFor(path)) != 0) throw std::system_error(errno, std::generic_category());
         writeAll(fd, bytes);

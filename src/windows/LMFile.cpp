@@ -14,8 +14,12 @@ using lmaic::windows::Handle;
 constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 constexpr std::size_t kChunk = std::size_t{1} << 26;
 
+std::string describe(std::string_view what, const std::filesystem::path& path, DWORD code) {
+    return "LMFile: " + std::string(what) + " " + LMFile::toUtf8(path) + ": " + lmaic::windows::errorText(code);
+}
+
 [[noreturn]] void fail(std::string_view what, const std::filesystem::path& path, DWORD code) {
-    throw LMFileError("LMFile: " + std::string(what) + " " + LMFile::toUtf8(path) + ": " + lmaic::windows::errorText(code));
+    throw LMFileError(describe(what, path, code));
 }
 
 bool writeAll(HANDLE file, std::string_view bytes) noexcept {
@@ -76,6 +80,18 @@ void append(const std::filesystem::path& path, std::string_view bytes) {
 
 namespace lmaic::file {
 
+bool mayWrite(const std::filesystem::path& path) {
+    for (int attempt = 0;; ++attempt) {
+        const Handle file(::CreateFileW(path.c_str(), GENERIC_WRITE, kShareAll, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (file || ::GetLastError() != ERROR_ACCESS_DENIED) return true;
+        const DWORD attributes = ::GetFileAttributesW(path.c_str());
+        const bool readOnly = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0;
+        // Access is also denied for a moment while another thread replaces the file.
+        if (readOnly || attempt == 40) return false;
+        ::Sleep(attempt < 10 ? 1 : 10);
+    }
+}
+
 void replaceAtomically(const std::filesystem::path& link, std::string_view bytes, Mode) {
     const auto path = linkTarget(link);
     static std::atomic<unsigned> counter{0};
@@ -87,7 +103,7 @@ void replaceAtomically(const std::filesystem::path& link, std::string_view bytes
         file = Handle(::CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (file) break;
         const DWORD code = ::GetLastError();
-        if (code != ERROR_FILE_EXISTS || attempt == 16) fail("cannot create temporary file for", path, code);
+        if (code != ERROR_FILE_EXISTS || attempt == 16) throw NoTemporaryFile(describe("cannot create temporary file for", path, code));
     }
     if (!writeAll(file.get(), bytes) || !::FlushFileBuffers(file.get())) {
         const DWORD code = ::GetLastError();
