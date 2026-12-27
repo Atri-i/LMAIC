@@ -7,6 +7,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -142,6 +144,24 @@ void multipleAwaiters() {
     scope.waitAll(loop);
     expect(total == 9, "all awaiters got a copy");
     expect(shared->size() == 3, "source not moved out");
+}
+
+void awaitersOnManyThreads() {
+    for (int round = 0; round < 200; ++round) {
+        LMFuture<std::string> gate;
+        std::atomic<int> whole = 0;
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i) {
+            threads.emplace_back([gate, &whole]() mutable {
+                LMEventLoop loop;
+                auto wait = [](LMFuture<std::string> text) -> LMFuture<std::string> { co_return co_await std::move(text); };
+                if (LMRunUntilReady(loop, wait(std::move(gate))) == std::string(100, 'x')) ++whole;
+            });
+        }
+        std::exchange(gate, {}).supplyValue(std::string(100, 'x'));
+        for (auto& thread : threads) thread.join();
+        expect(whole == 4, "every thread gets the whole value");
+    }
 }
 
 void moveOnlyValue() {
@@ -419,6 +439,7 @@ int main() {
     exceptionsPropagateAsIs();
     manualSupplyFromThread();
     multipleAwaiters();
+    awaitersOnManyThreads();
     moveOnlyValue();
     voidFutures();
     sleepTiming();

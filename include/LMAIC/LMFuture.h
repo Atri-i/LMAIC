@@ -225,7 +225,7 @@ public:
         } else if constexpr (!std::is_copy_constructible_v<T>) {
             return T(std::move(*mState->value));
         } else {
-            if (mState.use_count() == 1) return T(std::move(*mState->value));
+            if (onlyOwner()) return T(std::move(*mState->value));
             return T(*mState->value);
         }
     }
@@ -278,6 +278,11 @@ public:
     };
 
 private:
+    bool onlyOwner() const noexcept {
+        if (mState.use_count() != 1) return false;
+        std::shared_ptr<State>(mState).reset();
+        return true;
+    }
     void requireReady() const {
         if (!mState->isReady()) throw LMException("LMFuture: value requested before the future is ready");
     }
