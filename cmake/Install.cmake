@@ -1,0 +1,60 @@
+# LMAIC framework
+include(CMakePackageConfigHelpers)
+
+# Audio and Hotkey are skipped when their libraries are missing.
+set(LMAIC_BUILT_MODULES ${LMAIC_ENABLED_MODULES})
+get_target_property(LMAIC_DEFINITIONS LMAIC INTERFACE_COMPILE_DEFINITIONS)
+foreach(LMAIC_MODULE Audio Hotkey)
+    string(TOUPPER "LMAIC_HAS_${LMAIC_MODULE}" LMAIC_MODULE_MACRO)
+    if (NOT LMAIC_MODULE_MACRO IN_LIST LMAIC_DEFINITIONS)
+        list(REMOVE_ITEM LMAIC_BUILT_MODULES ${LMAIC_MODULE})
+    endif()
+endforeach()
+
+# LMAIC is a static library, so programs link with everything it uses.
+get_target_property(LMAIC_LINKED LMAIC LINK_LIBRARIES)
+set(LMAIC_DEPENDENCIES "find_dependency(Threads)\n")
+if ("CURL::libcurl" IN_LIST LMAIC_LINKED)
+    string(APPEND LMAIC_DEPENDENCIES "find_dependency(CURL)\n")
+endif()
+if ("WebP::webp" IN_LIST LMAIC_LINKED)
+    string(APPEND LMAIC_DEPENDENCIES "find_dependency(WebP CONFIG)\n")
+endif()
+if ("X11::X11" IN_LIST LMAIC_LINKED)
+    string(APPEND LMAIC_DEPENDENCIES "find_dependency(X11)\n")
+endif()
+if (LMAIC_LINKED MATCHES "PkgConfig::")
+    string(APPEND LMAIC_DEPENDENCIES "find_dependency(PkgConfig)\n")
+endif()
+foreach(LMAIC_PACKAGE "LMAIC_WEBP libwebp" "LMAIC_PULSE libpulse libpulse-simple" "LMAIC_SYSTEMD libsystemd")
+    string(REPLACE " " ";" LMAIC_PACKAGE "${LMAIC_PACKAGE}")
+    list(GET LMAIC_PACKAGE 0 LMAIC_PACKAGE_NAME)
+    list(REMOVE_AT LMAIC_PACKAGE 0)
+    if ("PkgConfig::${LMAIC_PACKAGE_NAME}" IN_LIST LMAIC_LINKED)
+        string(REPLACE ";" " " LMAIC_PACKAGE "${LMAIC_PACKAGE}")
+        string(APPEND LMAIC_DEPENDENCIES "lmaic_pkg_config(${LMAIC_PACKAGE_NAME} ${LMAIC_PACKAGE})\n")
+    endif()
+endforeach()
+
+set(LMAIC_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/LMAIC)
+configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/LMAICConfig.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/LMAICConfig.cmake INSTALL_DESTINATION ${LMAIC_CMAKE_DIR})
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/LMAICConfigVersion.cmake COMPATIBILITY SameMinorVersion)
+
+install(TARGETS LMAIC EXPORT LMAICTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/LMAIC DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT LMAICTargets NAMESPACE LMAIC:: DESTINATION ${LMAIC_CMAKE_DIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/LMAICConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/LMAICConfigVersion.cmake
+        DESTINATION ${LMAIC_CMAKE_DIR})
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+
+if (LMAIC_BUILD_TESTS)
+    get_property(LMAIC_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    string(REPLACE ";" "," LMAIC_TEST_MODULES "${LMAIC_BUILT_MODULES}")
+    add_test(NAME LMInstall COMMAND ${CMAKE_COMMAND}
+            "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/install"
+            "-DCONFIG=$<CONFIG>" "-DMULTI_CONFIG=${LMAIC_MULTI_CONFIG}" "-DMODULES=${LMAIC_TEST_MODULES}" "-DVERSION=${PROJECT_VERSION}"
+            "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}" "-DTOOLCHAIN=${CMAKE_TOOLCHAIN_FILE}"
+            "-DCOMPILER=${CMAKE_CXX_COMPILER}" "-DFLAGS=${CMAKE_CXX_FLAGS}" "-DLINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+            "-DCROSS=${CMAKE_CROSSCOMPILING}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/install/Run.cmake)
+endif()

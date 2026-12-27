@@ -52,7 +52,24 @@ FetchContent_Declare(LMAIC GIT_REPOSITORY https://github.com/Atri-i/LMAIC.git GI
 FetchContent_MakeAvailable(LMAIC)
 ```
 
-Правил установки нет, поэтому `find_package(LMAIC)` не сработает.
+## Установка
+
+LMAIC можно установить один раз и подключать во многих проектах:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DLMAIC_BUILD_TESTS=OFF -DLMAIC_MODULES="Json;Async"
+cmake --build build
+cmake --install build --prefix "$HOME/.local"
+```
+
+```cmake
+find_package(LMAIC REQUIRED COMPONENTS Json Async)
+target_link_libraries(hello PRIVATE LMAIC::LMAIC)
+```
+
+Компоненты — это модули. Если какого-то из них нет в установленной библиотеке, CMake остановится; без `COMPONENTS` вы получите то, что есть. Если папка нестандартная, настраивайте свой проект с `-DCMAKE_PREFIX_PATH="$HOME/.local"`. Установленную папку можно переносить. Если вы собираете программы для Windows из Linux, укажите вместо этого папку с файлами CMake: `-DLMAIC_DIR=…/lib/cmake/LMAIC`.
+
+Библиотека статическая, поэтому [библиотеки, которые она использует](#зависимости), вместе с заголовками нужны и там, где вы собираете свою программу. Версия подходит, если первые два числа совпадают, а установленная не старше нужной: `find_package(LMAIC 0.2)`.
 
 ## Параметры
 
@@ -60,6 +77,7 @@ FetchContent_MakeAvailable(LMAIC)
 |---|---|---|
 | `LMAIC_MODULES` | Все модули, если LMAIC собирается сам по себе, и ни одного внутри чужого проекта | Список дополнительных модулей: `Json`, `Process`, `Async`, `Audio`, `Hotkey`, `Speech`, `Desktop` |
 | `LMAIC_BUILD_TESTS` | `ON` сам по себе, `OFF` внутри чужого проекта | Собирать тесты |
+| `LMAIC_INSTALL` | `ON` при отдельной сборке, `OFF` внутри чужого проекта | Добавить правила установки |
 | `CMAKE_BUILD_TYPE` | Как в CMake, пусто | Для обычной работы берите `Release` |
 
 В командной строке список нужно взять в кавычки: `-DLMAIC_MODULES="Json;Async"`. Неизвестное имя останавливает настройку с ошибкой `Unknown LMAIC module`. `Desktop` сам добавляет `Process`. На Linux `Desktop` и `Hotkey` включают ещё и `Json`.
@@ -145,7 +163,7 @@ cmake --build build-win
 ctest --test-dir build --output-on-failure
 ```
 
-Для `--test-dir` нужен CMake 3.20, в версиях старше запускайте `ctest` из папки сборки. У каждой части своя программа, например `LMAIC.JsonTests`; со всеми модулями их 20.
+Для `--test-dir` нужен CMake 3.20, в версиях старше запускайте `ctest` из папки сборки. У каждой части своя программа, например `LMAIC.JsonTests`; со всеми модулями их 21 на Linux и 20 на Windows.
 
 Некоторые тесты, если могут, трогают сам компьютер:
 
@@ -160,7 +178,9 @@ ctest --test-dir build --output-on-failure
 | `LMAIC_VOSK_LIB`, `LMAIC_VOSK_MODEL` | Пути к Vosk и к модели, включают живую проверку в `LMSpeech` |
 | `LMAIC_STRESS_SCALE` | Нагрузка в `LMAsyncStress`, по умолчанию 10. Самая лёгкая — 1 |
 
-С санитайзерами:
+`LMInstall` устанавливает LMAIC в папку сборки и собирает маленькую программу через `find_package(LMAIC)`.
+
+С санитайзерами, как это делает CI для всех модулей:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DLMAIC_MODULES="Async" \

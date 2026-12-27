@@ -1,0 +1,24 @@
+# LMAIC framework
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+macro(lmaic_pkg_config LMAIC_PREFIX)
+    if (NOT TARGET PkgConfig::${LMAIC_PREFIX})
+        pkg_check_modules(${LMAIC_PREFIX} QUIET IMPORTED_TARGET ${ARGN})
+        if (NOT ${LMAIC_PREFIX}_FOUND)
+            set(LMAIC_FOUND FALSE)
+            set(LMAIC_NOT_FOUND_MESSAGE "LMAIC needs these libraries, but pkg-config did not find them: ${ARGN}")
+            return()
+        endif()
+    endif()
+endmacro()
+
+@LMAIC_DEPENDENCIES@
+include("${CMAKE_CURRENT_LIST_DIR}/LMAICTargets.cmake")
+
+# The modules are the components of the package.
+foreach(LMAIC_MODULE @LMAIC_BUILT_MODULES@)
+    set(LMAIC_${LMAIC_MODULE}_FOUND TRUE)
+endforeach()
+check_required_components(LMAIC)

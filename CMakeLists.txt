@@ -28,7 +28,10 @@ add_library(LMAIC STATIC
         src/${LMAIC_PLATFORM}/LMHttp.cpp)
 add_library(LMAIC::LMAIC ALIAS LMAIC)
 
-target_include_directories(LMAIC PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+include(GNUInstallDirs)
+target_include_directories(LMAIC PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(LMAIC PUBLIC cxx_std_20)
 target_include_directories(LMAIC PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 if (MSVC)
@@ -64,9 +67,12 @@ endif()
 
 if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(LMAIC_TESTS_DEFAULT ON)
+    set(LMAIC_INSTALL_DEFAULT ON)
 else()
     set(LMAIC_TESTS_DEFAULT OFF)
+    set(LMAIC_INSTALL_DEFAULT OFF)
 endif()
+option(LMAIC_INSTALL "Add install rules for LMAIC" ${LMAIC_INSTALL_DEFAULT})
 option(LMAIC_BUILD_TESTS "Build LMAIC self tests" ${LMAIC_TESTS_DEFAULT})
 
 if (LMAIC_BUILD_TESTS)
@@ -131,5 +137,8 @@ endif()
 list(JOIN LMAIC_ENABLED_MODULES " " LMAIC_MODULES_JOINED)
 set_source_files_properties(src/LMBanner.cpp PROPERTIES COMPILE_DEFINITIONS
         "LMAIC_VERSION_STRING=\"${PROJECT_VERSION}\";LMAIC_MODULES_STRING=\"${LMAIC_MODULES_JOINED}\"")
+if (LMAIC_INSTALL)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake)
+endif()
 
 # LMAIC framework

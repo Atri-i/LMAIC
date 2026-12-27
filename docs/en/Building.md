@@ -52,7 +52,24 @@ FetchContent_Declare(LMAIC GIT_REPOSITORY https://github.com/Atri-i/LMAIC.git GI
 FetchContent_MakeAvailable(LMAIC)
 ```
 
-There are no install rules, so `find_package(LMAIC)` is not available.
+## Install it
+
+You can also install LMAIC once and use it in many projects:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DLMAIC_BUILD_TESTS=OFF -DLMAIC_MODULES="Json;Async"
+cmake --build build
+cmake --install build --prefix "$HOME/.local"
+```
+
+```cmake
+find_package(LMAIC REQUIRED COMPONENTS Json Async)
+target_link_libraries(hello PRIVATE LMAIC::LMAIC)
+```
+
+The components are the modules. CMake stops if one of them was not built into the installed library; without `COMPONENTS` you get what is there. If the folder is not a standard one, configure your project with `-DCMAKE_PREFIX_PATH="$HOME/.local"`. The installed folder may be moved. When you build Windows programs from Linux, give the folder with the CMake files instead: `-DLMAIC_DIR=…/lib/cmake/LMAIC`.
+
+The library is static, so the [libraries it uses](#dependencies) with their headers must also be present where you build your program. A version matches if the first two numbers are the same and the installed one is not older: `find_package(LMAIC 0.2)`.
 
 ## Options
 
@@ -60,6 +77,7 @@ There are no install rules, so `find_package(LMAIC)` is not available.
 |---|---|---|
 | `LMAIC_MODULES` | All modules if LMAIC is built on its own, none in a subproject | List of optional modules: `Json`, `Process`, `Async`, `Audio`, `Hotkey`, `Speech`, `Desktop` |
 | `LMAIC_BUILD_TESTS` | `ON` on its own, `OFF` in a subproject | Build the test programs |
+| `LMAIC_INSTALL` | `ON` on its own, `OFF` in a subproject | Add the install rules |
 | `CMAKE_BUILD_TYPE` | CMake's own, empty | Use `Release` for normal work |
 
 On the command line the list needs quotes: `-DLMAIC_MODULES="Json;Async"`. An unknown name stops the configuration with `Unknown LMAIC module`. `Desktop` adds `Process` by itself, and on Linux `Desktop` and `Hotkey` add `Json`.
@@ -145,7 +163,7 @@ The compiler with win32 threads does not provide `std::thread` in every version,
 ctest --test-dir build --output-on-failure
 ```
 
-`--test-dir` needs CMake 3.20, with older versions run `ctest` inside the build folder. Each part has its own program, `LMAIC.JsonTests` for example, 20 in all with every module enabled.
+`--test-dir` needs CMake 3.20, with older versions run `ctest` inside the build folder. Each part has its own program, `LMAIC.JsonTests` for example, with every module enabled 21 on Linux and 20 on Windows.
 
 Some tests touch the real computer when they can:
 
@@ -160,7 +178,9 @@ A part that finds no sound, no desktop or no Vosk says so and is skipped.
 | `LMAIC_VOSK_LIB`, `LMAIC_VOSK_MODEL` | Path to Vosk and to a model, enables the live check in `LMSpeech` |
 | `LMAIC_STRESS_SCALE` | Load of `LMAsyncStress`, 10 by default. 1 is the lightest |
 
-With sanitizers:
+`LMInstall` installs LMAIC into the build folder and builds a small program with `find_package(LMAIC)`.
+
+With sanitizers, as the CI workflow does for all modules:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DLMAIC_MODULES="Async" \
