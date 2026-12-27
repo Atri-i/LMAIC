@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -153,7 +154,8 @@ struct LastWords {
     ~LastWords() {
         LMLogger::info("Exit") << "still here";
         const bool written = readFile(path).find("[Exit][INFO]: still here\n") != std::string::npos;
-        std::filesystem::remove(path);
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
         if (written) return;
         std::cerr << "FAIL: the log works until the end of the program\n";
         std::_Exit(1);
