@@ -46,6 +46,9 @@ The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be insta
 - `LMBootScreen` accepts any `time`, for example seconds since 1970, and NaN.
 - `LMSpeech` gives valid UTF-8 even for a broken `\u` pair, and `LMAudioClip::tone` gives silence for a frequency that is not a number.
 - The log file is no longer passed on to programs that your program starts.
+- `LMLogger::global()` works until the very end of the program. Before, lines from pool threads and static objects at exit could get lost or crash.
+- `LMEventLoop` frees cancelled timers along the way; before, each of them kept its memory until its time came.
+- `LMAudioPlayer` with PulseAudio: `waitIdle()` could return too early if a short clip was started just when another one ended.
 
 ## 0.2.1 (2026-12-26)
 
