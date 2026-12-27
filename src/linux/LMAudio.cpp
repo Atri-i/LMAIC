@@ -281,10 +281,8 @@ struct LMAudioPlayer::Impl {
     size_t mPosition = 0;
     std::deque<LMAudioClip> mQueue{};
     std::atomic_bool mPlaying{false};
-    uint64_t mGeneration = 0;
-    uint64_t mDrainGeneration = 0;
+    pa_operation* mDrain = nullptr;
     bool mResync = true;
-    bool mDrainPending = false;
     bool mWroteSinceDrain = false;
     bool mOutageWarned = false;
 
@@ -303,9 +301,16 @@ struct LMAudioPlayer::Impl {
         pa_threaded_mainloop_signal(mLoop, 0);
     }
 
+    void forgetDrain() {
+        if (mDrain) {
+            pa_operation_cancel(mDrain);
+            pa_operation_unref(mDrain);
+        }
+        mDrain = nullptr;
+    }
+
     void dropAll() {
-        ++mGeneration;
-        mDrainPending = false;
+        forgetDrain();
         mCurrent.reset();
         mPosition = 0;
         mQueue.clear();
@@ -323,6 +328,7 @@ struct LMAudioPlayer::Impl {
         if (!mStream) {
             return;
         }
+        forgetDrain();
         pa_stream_set_state_callback(mStream, nullptr, nullptr);
         pa_stream_set_write_callback(mStream, nullptr, nullptr);
         pa_stream_set_underflow_callback(mStream, nullptr, nullptr);
@@ -330,7 +336,6 @@ struct LMAudioPlayer::Impl {
         pa_stream_unref(mStream);
         mStream = nullptr;
         mStreamReady = false;
-        mDrainPending = false;
     }
 
     void retireContext() {
@@ -439,15 +444,8 @@ struct LMAudioPlayer::Impl {
     }
 
     void requestDrain() {
-        mDrainPending = true;
         mWroteSinceDrain = false;
-        mDrainGeneration = mGeneration;
-        pa_operation* op = pa_stream_drain(mStream, &Impl::onDrained, this);
-        if (op) {
-            pa_operation_unref(op);
-        } else {
-            mDrainPending = false;
-        }
+        mDrain = pa_stream_drain(mStream, &Impl::onDrained, this);
     }
 
     void feed(size_t bytes) {
@@ -484,14 +482,13 @@ struct LMAudioPlayer::Impl {
             mPosition += count;
             budget -= count;
         }
-        if (exhausted() && !mDrainPending && mPlaying.load()) {
+        if (exhausted() && !mDrain && mPlaying.load()) {
             requestDrain();
         }
     }
 
     void start(LMAudioClip clip) {
-        ++mGeneration;
-        mDrainPending = false;
+        forgetDrain();
         mQueue.clear();
         mCurrent = std::move(clip);
         mPosition = 0;
@@ -551,10 +548,7 @@ struct LMAudioPlayer::Impl {
 
     static void onDrained(pa_stream*, int, void* userdata) {
         auto& self = *static_cast<Impl*>(userdata);
-        if (self.mDrainGeneration != self.mGeneration || !self.mDrainPending) {
-            return;
-        }
-        self.mDrainPending = false;
+        pa_operation_unref(std::exchange(self.mDrain, nullptr));
         if (!self.exhausted()) {
             return;
         }
