@@ -351,11 +351,11 @@ LMHttpResponse LMHttp::perform(const LMHttpRequest& request) {
         LMHttpResponse response;
         response.status = static_cast<long>(status);
         const std::wstring declared = exchange.text(WINHTTP_QUERY_CONTENT_LENGTH);
-        unsigned long long received = 0;
+        std::uint64_t received = 0;
         while (true) {
             const auto piece = exchange.read();
             if (piece.empty()) break;
-            received += piece.size();
+            lmaic::http::countBody(received, piece.size(), request.maxBodyBytes);
             if (request.onData) {
                 request.onData(piece);
             } else {

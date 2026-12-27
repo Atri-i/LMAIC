@@ -543,6 +543,29 @@ void notModifiedIsNotFollowed() {
     expect(LMHttp::perform({.url = choice.url("/start")}).body == "whole", "300 with Location is a redirect on every system");
 }
 
+void bodyLimit() {
+    const std::string big(300'000, 'x');
+    PathServer server([&](lmtest::Socket client, const std::string& request) {
+        if (request.starts_with("GET /start ")) sendAll(client, "HTTP/1.1 302 X\r\nLocation: /ten\r\nContent-Length: 50\r\n\r\n" + std::string(50, 'r'));
+        else if (request.starts_with("GET /ten ")) sendAll(client, page("0123456789"));
+        else if (request.starts_with("GET /chunked ")) sendAll(client, "HTTP/1.1 200 X\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n012345\r\n5\r\n67890\r\n0\r\n\r\n");
+        else sendAll(client, page(big));
+    });
+    const auto limited = [&](const char* path, std::uint64_t limit) {
+        return LMHttpRequest{.url = server.url(path), .timeout = std::chrono::seconds(5), .maxBodyBytes = limit};
+    };
+    expect(LMHttp::perform(limited("/big", 0)).body == big, "no limit by default");
+    expect(LMHttp::perform(limited("/ten", 10)).body == "0123456789", "a body as long as the limit");
+    expect(has(errorOf(limited("/ten", 9)), "longer than 9 bytes"), "a body longer than the limit");
+    expect(has(errorOf(limited("/chunked", 10)), "longer than 10 bytes"), "limit without Content-Length");
+    expect(LMHttp::perform(limited("/chunked", 11)).body.size() == 11, "several pieces within the limit");
+    expect(LMHttp::perform(limited("/start", 10)).body == "0123456789", "the body of a redirect does not count");
+    std::uint64_t streamed = 0;
+    auto request = limited("/big", 100'000);
+    request.onData = [&](std::string_view piece) { streamed += piece.size(); };
+    expect(has(errorOf(request), "longer than 100000 bytes") && streamed <= 100'000, "onData never gets more than the limit");
+}
+
 void errorsHideCredentials() {
     for (const char* url : {"http://bob:secret@", "http://bob:secret@127.0.0.1:99999/", "bob:secret@x://127.0.0.1/", "ftp://bob:secret@127.0.0.1/", "http://bob:secret@[::1/"}) {
         const auto message = errorOf({.url = url});
@@ -664,6 +687,7 @@ int main() {
     redirectBecomesGet();
     redirectBodyIsHidden();
     notModifiedIsNotFollowed();
+    bodyLimit();
     errorsHideCredentials();
 #ifndef _WIN32
     redirectReusesConnection();

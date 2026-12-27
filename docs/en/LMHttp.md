@@ -99,6 +99,7 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 | `onData` | called for each received piece | none |
 | `cancelled` | a flag that stops the request | none |
 | `redirects` | follow redirects | `true` |
+| `maxBodyBytes` | the longest body to receive, in bytes; `0` means no limit | `0` |
 
 | Other type | Fields |
 |---|---|
@@ -115,6 +116,8 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 - No `User-Agent` is sent unless you add it, and some sites refuse such requests.
 - There is no total time limit by default. Only connecting is limited, to 300 seconds. Set `timeout` for anything that
   must not hang.
+- There is no size limit by default, so a huge answer can take all the memory. For servers you do not trust set `maxBodyBytes`. A longer
+  body stops the request with an `LMHttpError`. The limit also counts what goes to `onData`, which may already have received the beginning.
 - After a redirect with status 301, 302 or 303 a POST becomes a GET, and the headers that describe the body are removed. After 307
   and 308 the method and the body stay the same. At most 30 redirects are followed. Status 304 is an answer, not a redirect.
 - When a redirect leads to another origin, that is, to another scheme, host or port, **only harmless headers go there**: `Accept…`,
@@ -129,7 +132,7 @@ To stop a request, call `cancelled->store(true)` from another thread or from `on
 ## Errors
 
 `LMHttpError` means that no complete answer came: no connection, bad address, certificate problem, timeout, a body cut
-short, too many redirects, or cancelling. After cancelling the text is always `request cancelled`. Other texts come from libcurl or
+short or longer than `maxBodyBytes`, too many redirects, or cancelling. After cancelling the text is always `request cancelled`. Other texts come from libcurl or
 Windows and differ between systems, so do not compare them.
 
 `LMHttpError` is based on `std::runtime_error`, **not** on `LMException`. An exception thrown inside `onData` stops the request

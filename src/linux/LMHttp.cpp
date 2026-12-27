@@ -30,6 +30,7 @@ struct Transfer {
     LMHttpResponse& response;
     std::exception_ptr error{};
     std::string location{};
+    std::uint64_t received = 0;
     size_t skipped = 0;
     bool redirect = false;
     bool sized = false;
@@ -82,6 +83,7 @@ size_t onWrite(char* data, size_t size, size_t count, void* userdata) {
         return transfer.left ? 0 : bytes;
     }
     try {
+        lmaic::http::countBody(transfer.received, bytes, transfer.request.maxBodyBytes);
         if (transfer.request.onData) {
             transfer.request.onData(std::string_view(data, bytes));
         } else {
