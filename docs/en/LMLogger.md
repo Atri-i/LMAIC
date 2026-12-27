@@ -65,6 +65,7 @@ type and, for [`LMException`](LMException.md), with the chain of causes.
 - The debug and trace modes are common to all loggers, even if you call `setDebugMode` on a separate one.
 - Opening a log file **erases** its old content. There is no rotation. Lines have the time but no date.
 - Everything goes to standard output, not to the error stream.
+- The text is written as it is, with line breaks and terminal codes. If it comes from strangers, for example from the network, remove control characters first: they can imitate other lines or change the terminal.
 - A line is written when its statement ends. If you keep the writer in a variable, it is written when the variable goes away.
 - A line with no text after the tag prints the tag as the text: `LMLogger::info("Ready");`.
 - `std::chrono::seconds` is printed as a date and paths are printed in quotes; see [LMText](LMString.md#behaviour-to-know).

@@ -84,7 +84,7 @@ loop.run();
 | `drain()` | One step without waiting |
 | `stop()` | Ask `run()` to return after the current step |
 | `handle()` | `std::shared_ptr<LMLoopHandle>`; its `post()` is safe after the loop is gone and then returns `false` |
-| `setMaxWait(ms)` | Upper limit for one sleep. A negative value means no limit, which is the default |
+| `setMaxWait(ms)` | Upper limit for one sleep. `iteration()` and `runUntil()` then use it instead of their 100 ms, also if it is longer. A negative value means no limit, which is the default |
 | `isLoopThread()`, `running()` | State |
 | `iterations()`, `taskErrors()`, `lastNotifier()` | Counters and the id of the thread that woke the loop last |
 
