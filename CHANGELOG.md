@@ -38,6 +38,9 @@ The big news: `LMHotkey` and `LMDesktop` work on Wayland, and LMAIC can be insta
 - `LMHttp` on Windows follows every redirect that has an address, for example 300, as on Linux.
 - `LMString::toUtf32` no longer drops the text after a broken character near the end.
 - `LMHotkey` in sway: a held key no longer calls the handler again after `stop()` and `start()` in it, and a release that sway did not report comes before the next press.
+- `LMHotkey` in sway bears a config and window titles that are not UTF-8 and a sway that answers late, and leaves alone combinations of your own that appear with a reload; the portal may restart.
+- `LMDesktop` with `ydotool` releases the keys if pressing them failed.
+- `LMHotkey` and `LMDesktop` use X11 if `WAYLAND_DISPLAY` is left over from an ended session.
 - `LMDesktop` in KDE on Wayland: `browserWindow` skips `ignoredDesktop`; bspwm is found even if `wmname` gave it another name.
 - `LMJson` keeps the sign of `-0.0` when it is written and read again.
 - `LMBootScreen` accepts any `time`, for example seconds since 1970, and NaN.
