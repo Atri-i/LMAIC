@@ -4,11 +4,11 @@
 #include "LMAIC/LMJson.h"
 #include "LMAIC/LMProcess.h"
 #include "LMAIC/LMString.h"
+#include "LMWaylandSession.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <regex>
@@ -20,16 +20,12 @@ namespace lmaic::desktop {
 namespace {
 
 using namespace std::chrono_literals;
+using lmaic::wayland::environment;
 
 struct Shortcut {
     std::vector<std::string> modifiers{};
     std::string key{};
 };
-
-std::string environment(const char* name) {
-    const char* value = std::getenv(name);
-    return value ? value : "";
-}
 
 Shortcut splitShortcut(const std::string& shortcut) {
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 9> modifiers{{
@@ -92,7 +88,7 @@ std::optional<int> keyCode(const std::string& key) {
 
 LMJson parse(const std::string& text, const char* program) {
     try {
-        return LMJson::parse(text);
+        return lmaic::wayland::parseJson(text);
     } catch (const LMJsonError&) {
         throw LMDesktopError(std::string(program) + ": strange answer");
     }
@@ -133,8 +129,20 @@ public:
             }
             codes.push_back(*code);
             arguments = {"ydotool", "key"};
+            std::vector<std::string> release = arguments;
             for (const int held : codes) arguments.push_back(std::to_string(held) + ":1");
-            for (auto held = codes.rbegin(); held != codes.rend(); ++held) arguments.push_back(std::to_string(*held) + ":0");
+            for (auto held = codes.rbegin(); held != codes.rend(); ++held) release.push_back(std::to_string(*held) + ":0");
+            arguments.insert(arguments.end(), release.begin() + 2, release.end());
+            try {
+                run(arguments);
+            } catch (const LMDesktopError&) {
+                try {
+                    run(release, 1s);
+                } catch (const LMDesktopError&) {
+                }
+                throw;
+            }
+            return;
         }
         run(arguments);
     }
@@ -341,7 +349,9 @@ public:
     void restore() override {
         for (const auto& client : clients()) {
             if (client["workspace"]["name"].asString() != kHidden) continue;
-            const auto current = std::to_string(ask("activeworkspace")["id"].asInt());
+            const auto workspace = ask("activeworkspace");
+            const auto id = workspace["id"].asInt();
+            const auto current = id > 0 ? std::to_string(id) : "name:" + workspace["name"].asString();
             const auto address = "address:" + client["address"].asString();
             dispatch("movetoworkspace", current + "," + address);
             dispatch("focuswindow", address);
@@ -448,11 +458,13 @@ private:
 }
 
 std::unique_ptr<DesktopBackend> waylandBackend() {
-    if (!environment("SWAYSOCK").empty()) return std::make_unique<SwayDesktop>();
+    const auto sway = environment("SWAYSOCK");
+    if (lmaic::wayland::listens(sway)) return std::make_unique<SwayDesktop>();
     if (!environment("HYPRLAND_INSTANCE_SIGNATURE").empty()) return std::make_unique<HyprlandDesktop>();
     const auto desktop = environment("XDG_CURRENT_DESKTOP");
     if (desktop.find("KDE") != std::string::npos) return std::make_unique<PlasmaDesktop>();
     if (desktop.find("GNOME") != std::string::npos) return std::make_unique<PlainDesktop>(false, "GNOME on Wayland");
+    if (!sway.empty()) return std::make_unique<SwayDesktop>();
     return std::make_unique<PlainDesktop>(true);
 }
 

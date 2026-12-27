@@ -16,7 +16,7 @@ target_link_libraries(app PRIVATE LMAIC::LMAIC)
 
 `LMAIC_HAS_DESKTOP` is defined for your code. Nothing extra is needed to build. See [Building](Building.md).
 
-The work is done by external programs that must be installed. LMAIC looks at the session of the user and picks the right ones:
+The work is done by external programs that must be installed. LMAIC looks at the session of the user and picks the right ones. If `WAYLAND_DISPLAY` is left over from an ended session and `DISPLAY` is set, that is X11:
 
 | Session | Keys and text | Scrolling | Windows |
 |---|---|---|---|
@@ -73,7 +73,7 @@ All functions are static.
 | `windowClose()`, `windowMinimize()`, `windowMaximize()`, `windowFullscreen()`, `windowFloat()` | Change the active window |
 | `restoreWindow()` | Bring back a minimized window |
 
-A shortcut consists of names joined with `+`, without spaces. The names are those of [LMHotkey](LMHotkey.md#how-to-write-a-combination), on Linux `xdotool` interprets them.
+A shortcut consists of names joined with `+`, without spaces. The names are those of [LMHotkey](LMHotkey.md#how-to-write-a-combination), on X11 `xdotool` interprets them.
 
 ## Things that may surprise
 

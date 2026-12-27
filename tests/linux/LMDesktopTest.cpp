@@ -39,6 +39,7 @@ int mock(int argc, char** argv) {
     std::ofstream(directory / "calls", std::ios::app) << invocation << '\n';
     if (name == "bspc" && std::string(argv[argc - 1]) == "-M") return fs::exists(directory / "bspc-dead") ? 1 : 0;
     if (read(directory / "fail") == name) return 7;
+    if (read(directory / "fail") == "press" && invocation.find(":1") != std::string::npos) return 7;
     const std::string command = argc > 1 ? argv[1] : "";
     if (name == "xdotool" && command == "getactivewindow") {
         std::cout << read(directory / "active") << '\n';
@@ -111,7 +112,7 @@ public:
         fs::remove(directory / "switch-focus");
         fs::remove(directory / "bspc-unchanged");
         fs::remove(directory / "bspc-dead");
-        for (const auto* name : {"WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP"}) unsetenv(name);
+        for (const auto* name : {"WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "DISPLAY"}) unsetenv(name);
     }
 
     bool called(const std::string& invocation) const {
@@ -329,6 +330,8 @@ void swayTests(Fixture& fixture) {
                                    "[con_id=10] layout splith, floating toggle"}) {
         expect(fixture.called("swaymsg|--|" + call), "sway: " + call);
     }
+    write(fixture.directory / "tree", read(fixture.directory / "tree").replace(read(fixture.directory / "tree").find("Sample"), 6, "\xE9t\xC0\xA2"));
+    expect(LMDesktop::activeWindow() == "10", "sway: window title that is not UTF-8");
     tree("20", "20");
     LMDesktop::restoreWindow();
     expect(fixture.called("swaymsg|--|[con_id=20] scratchpad show, floating disable"), "sway: restore");
@@ -360,6 +363,9 @@ void hyprlandTests(Fixture& fixture) {
         expect(fixture.called(call), "Hyprland: " + call);
     }
     expectError([] { LMDesktop::activateWindow("0x1,exec"); }, "invalid window id", "Hyprland: injection");
+    write(fixture.directory / "hypr-activeworkspace", R"({"id":-1337,"name":"Web"})");
+    LMDesktop::restoreWindow();
+    expect(fixture.called("hyprctl|dispatch|movetoworkspace|name:Web,address:0x55aa02"), "Hyprland: workspace with a name");
 }
 
 void plasmaAndGnomeTests(Fixture& fixture) {
@@ -367,6 +373,7 @@ void plasmaAndGnomeTests(Fixture& fixture) {
     const std::string id = "{0a1b2c3d-0000-1111-2222-333344445555}";
     setenv("WAYLAND_DISPLAY", "wayland-0", 1);
     setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
+    setenv("SWAYSOCK", "/nowhere", 1);
     write(fixture.directory / "kdo-getactivewindow", id);
     write(fixture.directory / "kdo-search", id);
     write(fixture.directory / "kdo-getwindowclassname", "org.mozilla.firefox");
@@ -396,9 +403,24 @@ void plasmaAndGnomeTests(Fixture& fixture) {
     expect(read(fixture.directory / "clipboard") == "Луна" && fixture.called("ydotool|key|29:1|47:1|47:0|29:0"), "GNOME: text");
     expect(fixture.called("ydotool|key|125:1|88:1|88:0|125:0"), "GNOME: key");
     expectError([] { LMDesktop::key("nosuchkey"); }, "unknown key: nosuchkey", "GNOME: unknown key");
+    write(fixture.directory / "fail", "press");
+    expectError([] { LMDesktop::key("ctrl+shift+a"); }, "ydotool: exit code 7", "GNOME: failed key");
+    expect(fixture.called("ydotool|key|30:0|42:0|29:0"), "GNOME: keys are released after a failure");
+    write(fixture.directory / "fail", "");
     expectError([] { static_cast<void>(LMDesktop::activeWindow()); }, "GNOME on Wayland does not let programs do this with windows", "GNOME: no windows");
     expectError([] { LMDesktop::windowClose(); }, "GNOME on Wayland does not let programs do this with windows", "GNOME: no close");
     expect(LMDesktop::browserWindow().empty(), "GNOME: no browser window");
+    fixture.reset();
+}
+
+void staleWaylandTests(Fixture& fixture) {
+    fixture.reset();
+    setenv("DISPLAY", ":77", 1);
+    setenv("WAYLAND_DISPLAY", "/nonexistent/lmaic", 1);
+    setenv("SWAYSOCK", "/nonexistent/sway", 1);
+    expect(LMDesktop::activeWindow() == "0x7b", "X11 is used if the Wayland session has ended");
+    LMDesktop::windowClose();
+    expect(fixture.called("bspc|node|focused|-c"), "windows of X11 if the Wayland session has ended");
     fixture.reset();
 }
 
@@ -416,6 +438,7 @@ int main(int argc, char** argv) {
         swayTests(fixture);
         hyprlandTests(fixture);
         plasmaAndGnomeTests(fixture);
+        staleWaylandTests(fixture);
     } catch (const std::exception& error) {
         std::cerr << "Unexpected error: " << error.what() << '\n';
         return 1;

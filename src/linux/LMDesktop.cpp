@@ -3,13 +3,13 @@
 
 #include "LMAIC/LMProcess.h"
 #include "LMAIC/LMString.h"
+#include "LMWaylandSession.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <regex>
 #include <system_error>
 #include <utility>
@@ -227,14 +227,12 @@ bool runsBspwm() {
 }
 
 std::unique_ptr<DesktopBackend> backend() {
-    const char* wayland = std::getenv("WAYLAND_DISPLAY");
-    if (wayland && *wayland) return waylandBackend();
+    if (lmaic::wayland::session()) return waylandBackend();
     return std::make_unique<X11Desktop>();
 }
 
 std::unique_ptr<DesktopBackend> windowBackend() {
-    const char* wayland = std::getenv("WAYLAND_DISPLAY");
-    if (wayland && *wayland) return waylandBackend();
+    if (lmaic::wayland::session()) return waylandBackend();
     if (runsBspwm()) return std::make_unique<BspwmDesktop>();
     return std::make_unique<X11Desktop>();
 }
